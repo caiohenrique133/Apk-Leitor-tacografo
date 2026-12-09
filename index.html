@@ -374,7 +374,7 @@ tr.aus-out td:first-child{box-shadow:inset 4px 0 0 var(--faint)}
   <button class="conta-btn" id="contaBtn" aria-haspopup="dialog"><span class="conta-av" id="contaAv">?</span><span class="conta-nm" id="contaNm">Conta</span><span aria-hidden="true">▾</span></button>
   <div class="roadline"></div>
   <nav id="tabs" aria-label="Páginas"></nav>
-  <div class="side-foot"><div class="estado" id="estado">v5.0 · dados neste aparelho</div></div>
+  <div class="side-foot"><div class="estado" id="estado">v5.1 · dados neste aparelho</div></div>
 </aside>
 <div class="col">
 <header class="top">
@@ -1187,7 +1187,7 @@ function salarioMeses(){
 function eur(v){return (Math.round(v*100)/100).toFixed(2).replace('.',',')+' €'}
 
 /* ============ MOTOR: linha temporal global → turnos ============ */
-let SEGS=[],SHIFTS=[],ROWS=[],RESTS=[],WEEKS=[],MONTHS={},BIPER=[],IDENT=null,DL=null,VEHS=[],CTRLS=[],EVTS=[],REINT=[],PLACES=[],UNK=[],ULTREG=0;
+let DIAS_TRAB=new Set(),SEGS=[],SHIFTS=[],ROWS=[],RESTS=[],WEEKS=[],MONTHS={},BIPER=[],IDENT=null,DL=null,VEHS=[],CTRLS=[],EVTS=[],REINT=[],PLACES=[],UNK=[],ULTREG=0;
 function rebuild(){
   const evMap=new Map(), distMap={};
   IDENT=null;DL=null;VEHS=[];CTRLS=[];EVTS=[];
@@ -1347,7 +1347,11 @@ function rebuild(){
      const rest=RESTS[k];
      if(rest&&rest.dur>=LIMB){p.fecho=rest;p.aberto=false;p=null}
    }
-   BIPER.forEach((p,i)=>{p.i=i;p.dias=p.rows.length;p.span=Math.max(1,Math.ceil((p.fim-p.ini)/1440));p.margem=90*60-p.cond});
+   // datas do calendário (UTC) com condução, outros trabalhos ou disponibilidade; um turno que passa a meia-noite conta as duas datas
+   DIAS_TRAB=new Set();
+   for(const g of SEGS){if(!g.a)continue;for(let d=Math.floor(L(g.t0)/1440);d*1440<L(g.t1);d++)DIAS_TRAB.add(d)}
+   const diasEntre=(a,b)=>{let n=0;for(let d=Math.floor(L(a)/1440);d*1440<L(b);d++)if(DIAS_TRAB.has(d))n++;return n};
+   BIPER.forEach((p,i)=>{p.i=i;p.dias=p.rows.length;p.diasTrab=diasEntre(p.ini,p.fim);p.span=Math.max(1,Math.ceil((p.fim-p.ini)/1440));p.margem=90*60-p.cond});
   }
   for(const r of RESTS)r.fechaBis=r.dur>=LIMB;
   // semanas SEG–DOM
@@ -1388,6 +1392,8 @@ function rebuild(){
     const ant=ix?WEEKS[ix-1]:null,antOk=ant&&(Date.parse(w.k)-Date.parse(ant.k))===7*86400000;
     w.cond2=w.cond+(antOk?ant.cond:0);w.k2=antOk?ant.k:w.k;
     // bissemanal atual: as mesmas duas semanas fixas (anterior + esta), com condução + outros trabalhos + disponibilidade
+    {const d0=Math.floor(Date.parse(w.k2)/86400000),d1=Math.floor(Date.parse(w.k)/86400000)+7;let n=0,m=0;
+     for(let d=d0;d<d1;d++)if(DIAS_TRAB.has(d)){n++;if(d>=d1-7)m++}w.diasT2=n;w.diasT=m}
     w.ot2=w.ot+(antOk?ant.ot:0);w.disp2=w.disp+(antOk?ant.disp:0);w.tot2=w.cond2+w.ot2+w.disp2;
     w.margem=60*60-w.trab;
     w.estado=w.trab>60*60?'>60h':(w.trab>=55*60?'ALERTA 55–60h':'OK');
@@ -2303,7 +2309,7 @@ function lei84(){
   const LIMB=S.bisLim||45*60;
   const pa=BIPER.length?BIPER[BIPER.length-1]:null;          // período bissemanal em curso
   const pctB=pa?Math.min(pa.cond/(90*60)*100,100):0;
-  const rows=WEEKS.map(w=>`<tr><td>${dPT(w.k)}</td><td>${dPT(w.kEnd)}</td><td class="t">${w.dias}</td>
+  const rows=WEEKS.map(w=>`<tr><td>${dPT(w.k)}</td><td>${dPT(w.kEnd)}</td><td class="t">${w.diasT}</td>
     <td class="t"><b>${hm(w.trab)}</b><div class="bar ${w.trab>60*60?'bad':w.trab>=48*60?'warn':''}" style="margin-top:3px;width:90px"><i style="width:${Math.min(w.trab/(60*60)*100,100)}%"></i></div></td>
     <td class="t">${hm(w.jorn)}</td><td class="t">${hm(w.m4)}</td><td class="t">${hm(w.margem)}</td>
     <td><span class="tag ${w.estado==='OK'?'ok':w.estado.startsWith('ALERTA')?'warn':'bad'}">${w.estado}</span></td>
@@ -2316,7 +2322,7 @@ function lei84(){
     <td>#${p.i+1}${p.aberto?' <span class="tag warn">EM CURSO</span>':''}</td>
     <td>${dPT(p.iniIso)}<div class="note">${clk(L(p.ini))}</div></td>
     <td>${dPT(p.fimIso)}<div class="note">${clk(L(p.fim))}</div></td>
-    <td class="t">${p.dias}</td><td class="t">${p.span}${p.span>14?' <span class="tag bad">>14</span>':''}</td>
+    <td class="t"><b>${p.diasTrab}</b></td><td class="t">${p.dias}</td><td class="t">${p.span}${p.span>14?' <span class="tag bad">>14</span>':''}</td>
     <td class="t"><b>${hm(p.cond)}</b><div class="bar ${p.cond>90*60?'bad':p.cond>=0.8*90*60?'warn':''}" style="margin-top:3px;width:90px"><i style="width:${Math.min(p.cond/(90*60)*100,100)}%"></i></div></td>
     <td class="t">${hm(p.margem)}</td><td class="t">${hm(p.trab)}</td><td class="t">${hm(p.jorn)}</td>
     <td>${p.fecho?`<span class="tag ok">${hm(p.fecho.dur)}</span><div class="note">${dPT(p.fecho.iso)}</div>`:'<span class="tag dim">—</span>'}</td>
@@ -2329,7 +2335,8 @@ function lei84(){
     ${kpi('Condução 2 semanas (lei)',hm(cur.cond2),cur.cond2>90*60?'bad':cur.cond2>=0.8*90*60?'warn':'ok','semana anterior + atual · limite 90h')}
     ${kpi('Condução na bissemanal',pa?hm(pa.cond):'—',pa&&pa.cond>90*60?'warn':'','entre descansos ≥ '+hm(LIMB))}
     ${kpi('Margem até 90h',pa?hm(pa.margem):'—',pa&&pa.margem<0?'bad':pa&&pa.margem<10*60?'warn':'ok')}
-    ${kpi('Dias na bissemanal',pa?pa.dias+' / '+pa.span+' corridos':'—',pa&&pa.span>14?'warn':'')}
+    ${kpi('Dias trabalhados (2 semanas)',cur.diasT2+' dias',cur.diasT2>12?'warn':'',dPT(cur.k2).slice(0,5)+'–'+dPT(cur.kEnd).slice(0,5)+' · esta semana '+cur.diasT)}
+    ${kpi('Dias na bissemanal',pa?pa.diasTrab+' / '+pa.span:'—',pa&&pa.span>14?'warn':'',pa?'trabalhados / corridos · '+pa.dias+' turno'+(pa.dias===1?'':'s'):'')}
     ${kpi('Média 4 meses',hm(cur.m4),cur.m4>48*60?'bad':cur.m4>0.8*48*60?'warn':'ok','limite 48h')}
     ${kpi('Semanas > 60h',over,over?'bad':'ok')}${kpi('Semanas 55–60h',al,al?'warn':'ok')}
     ${kpi('Pior semana',hm(worst.trab),'',dPT(worst.k))}</div>
@@ -2340,9 +2347,9 @@ function lei84(){
   <h2>Períodos bissemanais — entre descansos ≥ ${hm(LIMB)}</h2>
   <div class="row noprint"><label class="note">Descanso que fecha a bissemanal:</label>
     <select id="bisLim"><option value="2700" ${LIMB===2700?'selected':''}>≥ 45:00</option><option value="2701" ${LIMB===2701?'selected':''}>&gt; 45:00 (45:01)</option></select></div>
-  <div class="tw"><table><tr><th>#</th><th>Início</th><th>Fim</th><th>Dias trab.</th><th>Dias corridos</th><th>Condução</th><th>Margem 90h</th><th>Trabalho</th><th>Jornada</th><th>Fechado por</th><th>Estado</th></tr>${prows}</table></div>
+  <div class="tw"><table><tr><th>#</th><th>Início</th><th>Fim</th><th>Dias trabalhados</th><th>Turnos</th><th>Dias corridos</th><th>Condução</th><th>Margem 90h</th><th>Trabalho</th><th>Jornada</th><th>Fechado por</th><th>Estado</th></tr>${prows}</table></div>
   <h2>Tabela semanal — média e bissemanal</h2>
-  <div class="tw"><table><tr><th>Início</th><th>Fim</th><th>Dias</th><th>Trabalho</th><th>Jornada</th><th>Média 4m</th><th>Margem 60h</th><th>Estado</th><th>Média</th><th>Condução</th><th>Bissem. #</th><th>Bissemanal (2 sem., Cond+OT+Disp)</th><th>Cond. bissem.</th></tr>${rows}</table></div>`;
+  <div class="tw"><table><tr><th>Início</th><th>Fim</th><th>Dias trabalhados</th><th>Trabalho</th><th>Jornada</th><th>Média 4m</th><th>Margem 60h</th><th>Estado</th><th>Média</th><th>Condução</th><th>Bissem. #</th><th>Bissemanal (2 sem., Cond+OT+Disp)</th><th>Cond. bissem.</th></tr>${rows}</table></div>`;
 }
 
 /* ---- Descansos ---- */
