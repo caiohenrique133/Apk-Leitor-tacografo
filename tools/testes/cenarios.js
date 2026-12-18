@@ -167,6 +167,35 @@
     return [[!tem(R,'144').length,'sem infração das 144h',tem(R,'144')]];
   });
 
+  caso('média de 4 meses só com as semanas dos últimos 4 meses (17 semanas de calendário)',()=>{
+    const L60=[['00:00',0],['05:00',2],['06:00',3],['10:30',0],['11:15',3],['15:45',0],['16:30',2],['18:30',0]]; // 12h de trabalho
+    const L40=[['00:00',0],['07:00',2],['07:30',3],['12:00',0],['12:45',3],['16:15',0]];                    // 8h30
+    const a=mkDias('2026-03-02',70,(i)=>i%7<5?{m:L60}:null);   // 10 semanas de 60h
+    const b=mkDias('2026-09-28',35,(i)=>i%7<5?{m:L40}:null);   // 5 semanas de 40h, 20 semanas depois
+    const R=carrega({dias:a.concat(b)});
+    const w=WEEKS[WEEKS.length-1];
+    const novas=tem(R,'m4').filter(x=>x.ini>='2026-09-28');
+    return [[Math.round(w.m4)===42*60+30,'média da última semana = 42:30 (só as 5 semanas recentes)',hm(w.m4)],[!novas.length,'sem infração da média nas semanas recentes',novas.map(x=>x.ini+' '+x.det)]];
+  });
+  caso('compensação de semanal reduzido tem de ser gozada de uma só vez',()=>{
+    // semana 1: seg–sáb, reduzido de 38h (falta 7h); depois só descansos diários de 13–14h e semanais de 45h certos
+    const D13=[['00:00',0],['07:00',2],['07:15',3],['11:45',0],['12:30',3],['16:30',2],['18:00',0]]; // 11h de turno → 13h de descanso
+    const dias=mkDias('2026-10-05',35,(i,iso)=>{const w=Math.floor(i/7),dw=i%7;
+      if(w===0)return dw<6?{m:DIA}:null;
+      if(dw<5)return {m:D13};return null});
+    // fins de semana de 45h exatos: sex 18:00 → dom 15:00 + turno curto ao domingo
+    for(const d of dias){const dw=(new Date(d.d).getUTCDay());if(dw===0&&d.d>'2026-10-11')d.m=[['00:00',0],['15:00',2],['16:00',0]]}
+    const R=carrega({dias});
+    const r=R.rests.find(x=>x.status==='SEMANAL REDUZIDO');
+    return [[r&&/COMPENSAR/.test(r.comp),'continua por compensar (2h+2h+… não é «de uma só vez»)',r],[tem(R,'comp').length===1,'1 infração de compensação',tem(R,'comp')]];
+  });
+  caso('compensação com o prazo ainda a decorrer não é infração',()=>{
+    const dias=mkDias('2026-11-02',10,(i)=>i<6?{m:DIA}:i===6?null:{m:DIA});
+    const R=carrega({dias});
+    const r=R.rests.find(x=>x.status==='SEMANAL REDUZIDO');
+    return [[!!r,'há um semanal reduzido',R.rests],[!tem(R,'comp').length,'sem infração (prazo até 29/11)',tem(R,'comp')]];
+  });
+
   g.correrCenarios=function(filtro){
     const out=[];
     for(const c of C){if(filtro&&!c.nome.includes(filtro))continue;

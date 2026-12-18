@@ -6,7 +6,7 @@ cada um gera um .ddd sintético, chama parseDDD → RAW → rebuild() e verifica
 import http.server, json, os, socketserver, sys, threading
 from playwright.sync_api import sync_playwright
 
-RAIZ = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
+RAIZ = os.environ.get('RAIZ') or os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 AQUI = os.path.dirname(os.path.abspath(__file__))
 filtro = sys.argv[1] if len(sys.argv) > 1 else ''
 

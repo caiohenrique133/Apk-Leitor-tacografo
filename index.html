@@ -1409,13 +1409,16 @@ function rebuild(){
     // prazo: fim da 3.ª semana a seguir à semana do descanso reduzido (domingo 24:00 UTC)
     const d0=Math.floor(L(r.fim)/1440),dow0=(new Date(d0*86400000).getUTCDay()+6)%7;
     const dl=(d0-dow0+28)*1440; let need=r.falta;
+    // a compensação é gozada «de uma só vez» (en bloc), agarrada a outro descanso de pelo menos 9h:
+    // tem de caber inteira no excedente de UM descanso
     for(let b=a+1;b<RESTS.length&&need>0;b++){
       if(RESTS[b].ini>dl)break;
-      const use=Math.min(need,surplus[b]);need-=use;surplus[b]-=use;
+      if(surplus[b]>=need){surplus[b]-=need;need=0}
     }
     const dld=new Date((dl-1440)*60000);
     r.comp=need<=0?'COMPENSADO':('COMPENSAR '+hm(r.falta)+' ATÉ '+dPT(dISO(dld)));
     r.compOk=need<=0;
+    r.compPend=need>0&&Math.max(ULTREG,ROWS.length?ROWS[ROWS.length-1].en:0)<dl;            // o prazo ainda não chegou nos dados: é um aviso, não uma infração
   }
   // ---- períodos bissemanais: fecham com um descanso ≥ limiar (45h) e reiniciam no turno seguinte ----
   const LIMB=S.bisLim||45*60;
@@ -1465,7 +1468,9 @@ function rebuild(){
     // média 4 meses (17 semanas a terminar nesta)
     // semanas com férias, licenças ou baixas contam (7 − dias ausentes) ÷ 7 de semana
     w.aus=ausNaSemana(w.k,AUSM,TRAB);
-    let s=0,n=0;for(let p=Math.max(0,ix-16);p<=ix;p++){s+=WEEKS[p].trab;n+=(7-(WEEKS[p].aus??ausNaSemana(WEEKS[p].k,AUSM,TRAB)))/7}
+    // só as semanas de calendário dentro das 17 (WEEKS não tem as semanas sem atividade nenhuma: não podem puxar semanas mais antigas)
+    let s=0,n=0;for(let p=Math.max(0,ix-16);p<=ix;p++){if(Date.parse(w.k)-Date.parse(WEEKS[p].k)>=17*7*86400000)continue;
+      s+=WEEKS[p].trab;n+=(7-(WEEKS[p].aus??ausNaSemana(WEEKS[p].k,AUSM,TRAB)))/7}
     w.m4=n>0?s/n:0;
     // bissemanal = acumulado do período em curso (reinicia após descanso ≥ 45h)
     const lr=w.rows[w.rows.length-1]||(ix?{bi:WEEKS[ix-1].biIdx,biT:WEEKS[ix-1].bis,biC:WEEKS[ix-1].bisC}:{bi:0,biT:0,biC:0});
@@ -1637,7 +1642,7 @@ function buildAlerts(){
     else if(r.weekly&&r.excede24)add('MUITO_GRAVE',r.iso,'dia','Jornada de '+hm(r.amp)+' antes do descanso semanal — dentro das 24h só couberam '+hm(r.dentro)+' de descanso','Reg. 561/2006, art. 8.º/2');
     else if(r.status==='DIÁRIO REDUZIDO')add('LEVE',r.iso,'dia',(r.amp>13*60?'Jornada de '+hm(r.amp)+': as 11h já não cabiam nas 24h — ':'')+'descanso reduzido de '+hm(r.dentro)+' dentro das 24h'+(r.fracDuvida?' (houve '+hm(r.pausaMax)+' de pausa no turno, mas o dia foi inserido por totais — passa-o a blocos para contar como fracionado)':''),'Reg. 561/2006, art. 8.º/2 e 8.º/4');
     if(r.max3==='EXCEDIDO')add('MUITO_GRAVE',r.iso,'dia',r.red+'.º descanso reduzido desde o último semanal (máx. 3)','Reg. 561/2006, art. 8.º/4');
-    if(r.status==='SEMANAL REDUZIDO'&&!r.compOk)add('GRAVE',r.iso,'dia','Semanal reduzido — '+r.comp,'Reg. 561/2006, art. 8.º/6');
+    if(r.status==='SEMANAL REDUZIDO'&&!r.compOk)add(r.compPend?'LEVE':'GRAVE',r.iso,'dia','Semanal reduzido — '+r.comp+(r.compPend?' (prazo a decorrer)':''),'Reg. 561/2006, art. 8.º/6');
   }
   for(const x of paresSemanais())add('GRAVE',dISO(new Date(x.ini*60000)),'semana',x.txt,'Reg. 561/2006, art. 8.º/6');
   for(const x of semanalTarde())add('MUITO_GRAVE',dISO(new Date(L(x.fim)*60000)),'dia',(x.aberto?'Sem descanso semanal: último turno acabou ':'Novo descanso semanal iniciado ')+hm(x.gap)+' após o fim do anterior (> 144h / 6×24h)','Reg. 561/2006, art. 8.º/6');
@@ -2828,7 +2833,7 @@ function infracoes(){
         lb:frac?'Reg. (CE) 561/2006, art. 4.º g) e 8.º/2':'Reg. (CE) 561/2006, art. 8.º/2',
         info:frac?'Com uma pausa de pelo menos 3 h no turno, o repouso pode ser dividido em 3 h + 9 h, mas as 9 h têm de caber dentro das 24 h a contar do início do turno.':'Dentro das 24 h a contar do início do turno tem de caber um repouso de pelo menos 9 h (reduzido) ou 11 h (normal).'});}
     if(r.max3==='EXCEDIDO')add({k:'red',g:'MUITO_GRAVE',tit:'Mais de 3 repousos diários reduzidos entre repousos semanais',ini:r.fim,fim:r.ini,det:r.red+'.º repouso reduzido (3)',lb:'Reg. (CE) 561/2006, art. 8.º/4',info:'Entre dois repousos semanais só podem existir 3 repousos diários reduzidos.'});
-    if(r.status==='SEMANAL REDUZIDO'&&!r.compOk)add({k:'comp',g:'GRAVE',tit:'Compensação de repouso semanal reduzido em falta',ini:r.fim,fim:r.ini,det:r.comp||('Semanal de '+hm(r.dur)),lb:'Reg. (CE) 561/2006, art. 8.º/6',info:'A diferença de um repouso semanal reduzido tem de ser compensada de uma só vez até ao fim da terceira semana seguinte.'});
+    if(r.status==='SEMANAL REDUZIDO'&&!r.compOk&&!r.compPend)add({k:'comp',g:'GRAVE',tit:'Compensação de repouso semanal reduzido em falta',ini:r.fim,fim:r.ini,det:r.comp||('Semanal de '+hm(r.dur)),lb:'Reg. (CE) 561/2006, art. 8.º/6',info:'A diferença de um repouso semanal reduzido tem de ser compensada de uma só vez até ao fim da terceira semana seguinte.'});
   }
   for(const x of paresSemanais())add({k:'2sem',g:'GRAVE',tit:'Repousos semanais insuficientes em duas semanas consecutivas',ini:x.ini,fim:x.fim,dias:1,
     det:(x.n?x.n+' repouso'+(x.n>1?'s':'')+' semana'+(x.n>1?'is':'l'):'Nenhum repouso semanal')+(x.n&&!x.reg?', nenhum regular':'')+' (2, pelo menos 1 regular)',lb:'Reg. (CE) 561/2006, art. 8.º/6',
@@ -2895,7 +2900,7 @@ function fisc(){
     ['Pausas de 45 min a cada 4h30 de condução',!condContinua().some(c=>c.t>=iniMin),'561/2006, art. 7.º'],
     ['Descanso diário completo dentro das 24h',!restsW.some(r=>r.excede24),'561/2006, art. 8.º/2'],
     ['Máx. 3 descansos diários reduzidos entre semanais',!restsW.some(r=>r.max3==='EXCEDIDO'),'561/2006, art. 8.º/4'],
-    ['Descansos semanais e compensações em dia',!restsW.some(r=>r.status==='SEMANAL REDUZIDO'&&!r.compOk)&&!paresSemanais().some(x=>x.fim>iniMin),'561/2006, art. 8.º/6'],
+    ['Descansos semanais e compensações em dia',!restsW.some(r=>r.status==='SEMANAL REDUZIDO'&&!r.compOk&&!r.compPend)&&!paresSemanais().some(x=>x.fim>iniMin),'561/2006, art. 8.º/6'],
     ['Condução ≤ 90h em cada duas semanas seguidas (seg–dom)',!weeksW.some(w=>w.cond2>90*60),'561/2006, art. 6.º/3'],
     ['Trabalho semanal ≤ 60h e média 4 meses ≤ 48h',!weeksW.some(w=>w.trab>60*60||w.m4>48*60),'DL 84/2026, art. 21.º']];
   const hist=[...CTRLS.map(c=>({t:c.t/60,txt:'Controlo lido do cartão — matrícula '+(c.reg||'—')})),...(S.ctrlHist||[]).map(h=>({t:Date.parse(h.d)/60000,txt:h.txt+' (manual)'}))].sort((a,b)=>b.t-a.t);
