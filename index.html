@@ -1695,7 +1695,7 @@ function buildAlerts(){
   for(const x of REINT)add('LEVE',dISO(new Date(L(x.t0)*60000)),'dia','Cartão retirado durante '+hm(x.t1-x.t0)+' registado como '+ACTN[x.a].toLowerCase()+' — tratado como descanso na análise (verifica a entrada manual)','Reg. 165/2014, art. 34.º');
   for(const x of infNovas())add(x.g,dISO(new Date(L(x.ini)*60000)),'dia',x.tit+' — '+x.det,x.lb);
   if(DL){const dias=Math.floor(Date.now()/86400000-DL/86400);
-    if(dias>28)add('GRAVE',dISO(new Date(DL*1000)),'geral','Última descarga do cartão há '+dias+' dias (prazo: 28)','Reg. (UE) 165/2014, art. 33.º');}
+    if(dias>28)add('GRAVE',dISO(new Date(DL*1000)),'geral','Última descarga do cartão há '+dias+' dias (prazo: 28)','Reg. (UE) 581/2010, art. 1.º · Reg. (UE) 165/2014, art. 33.º');}
   return A;
 }
 const GRAU={MAXIMA:0,MUITO_GRAVE:1,GRAVE:2,LEVE:3};
@@ -2904,7 +2904,7 @@ function infracoes(){
   for(const x of reduzidosSeguidos())if(!x.ok)add({k:'2red',g:'GRAVE',tit:'Dois repousos semanais reduzidos seguidos',ini:x.a.fim,fim:x.b.ini,det:x.motivo,lb:'Reg. (CE) 561/2006, art. 8.º/6 e 8.º/6-B',
     info:'Depois de um repouso semanal reduzido o seguinte tem de ser regular. Exceção (Reg. 2020/1054): no transporte internacional de mercadorias podem ser 2 reduzidos seguidos fora do país de estabelecimento, se em quaisquer 4 semanas houver 4 repousos semanais (2 regulares) e o semanal seguinte for precedido da compensação dos dois.'});
   if(DL){const d=Math.floor(Date.now()/86400000-DL/86400);
-    if(d>28)add({k:'dl',g:'GRAVE',tit:'Descarga do cartão fora do prazo',ini:DL/60,fim:null,det:'Última descarga há '+d+' dias (28)',lb:'Reg. (UE) 165/2014, art. 33.º',info:'Os dados do cartão têm de ser descarregados pelo menos a cada 28 dias.'});}
+    if(d>28)add({k:'dl',g:'GRAVE',tit:'Descarga do cartão fora do prazo',ini:DL/60,fim:null,det:'Última descarga há '+d+' dias (28)',lb:'Reg. (UE) 581/2010, art. 1.º · Reg. (UE) 165/2014, art. 33.º',info:'Os dados do cartão têm de ser descarregados pelo menos a cada 28 dias.'});}
   return L_.sort((a,b)=>b.ini-a.ini);
 }
 const INF_TIPOS={interv:'Intervalos (6 h)','2red':'2 reduzidos seguidos',manual:'Entrada manual',pais:'Símbolo do país',noite:'Trabalho noturno',rep:'Repouso diário',cond:'Condução diária',ext:'Extensões a 10 h',cont:'Condução contínua',sem:'Condução semanal',bis:'Bissemanal',trab:'Trabalho semanal',m4:'Média 4 meses',red:'Reduzidos',comp:'Compensação','2sem':'Repouso semanal',144:'Semanal tarde',dl:'Descarga'};
