@@ -860,10 +860,11 @@ async function apdu(cmd){
   }
   return {dados,sw:(sw1<<8)|sw2};
 }
-const AID=[0xFF,0x54,0x41,0x43,0x48,0x4F]; // aplicação tacógrafo (1.ª geração)
-async function selApp(){
+const AID=[0xFF,0x54,0x41,0x43,0x48,0x4F];  // aplicação tacógrafo 1.ª geração «TACHO» (Reg. 2016/799, Anexo IC, TCS_37)
+const AID2=[0xFF,0x53,0x4D,0x52,0x44,0x54]; // aplicação tacógrafo 2.ª geração «SMRDT» (cartões G2, tacógrafo inteligente)
+async function selApp(aid){
   for(const p2 of [0x0C,0x00]){
-    const r=await apdu(new Uint8Array([0x00,0xA4,0x04,p2,0x06,...AID]));
+    const r=await apdu(new Uint8Array([0x00,0xA4,0x04,p2,0x06,...(aid||AID)]));
     if(r.sw===0x9000)return true;
   }
   return false;
@@ -886,19 +887,20 @@ async function lerEF(max,prog){
       out=cat(out,r.dados);off+=r.dados.length;
       if(prog)prog(r.dados.length);
       if(r.dados.length<n)break;
-    }else if(r.sw===0x6B00||r.sw===0x6282||r.sw===0x6A82||r.sw===0x6700)break;
+    }else if(r.sw===0x6282){if(r.dados.length){out=cat(out,r.dados);if(prog)prog(r.dados.length)}break} // fim do ficheiro antes de Le
+    else if(r.sw===0x6B00||r.sw===0x6A82||r.sw===0x6700)break;
     else throw new Error('READ BINARY devolveu 0x'+r.sw.toString(16).toUpperCase());
   }
   return out;
 }
-async function assinaturaSo(){ // PSO: calcular assinatura (o hash já foi feito)
-  const s=await apdu(new Uint8Array([0x00,0x2A,0x9E,0x9A,0x80]));
+async function assinaturaSo(le){ // PSO: calcular assinatura (o hash já foi feito) · G1 RSA 128 bytes · G2 ECDSA (Le = 00)
+  const s=await apdu(new Uint8Array([0x00,0x2A,0x9E,0x9A,le??0x80]));
   return (s.sw===0x9000&&s.dados.length)?s.dados:null;
 }
-async function assinatura(){ // hash do ficheiro + assinatura
+async function assinatura(le){ // hash do ficheiro + assinatura
   const h=await apdu(new Uint8Array([0x80,0x2A,0x90,0x00]));
   if(h.sw!==0x9000)return null;
-  return assinaturaSo();
+  return assinaturaSo(le);
 }
 /* ficheiros da 1.ª geração: [FID, tamanho fixo (0 = descobrir), assinado, nome] */
 const EFS=[
@@ -909,6 +911,17 @@ const EFS=[
   [0x0502,0,1,'Eventos'],[0x0503,0,1,'Avarias'],[0x0504,0,1,'Atividades'],
   [0x0505,0,1,'Veículos utilizados'],[0x0506,0,1,'Locais'],
   [0x0507,19,1,'Utilização atual'],[0x0508,46,1,'Controlos'],[0x0522,0,1,'Condições específicas']
+];
+/* ficheiros da 2.ª geração (DF Tachograph_G2, Anexo IC, Apêndice 2, cartão de condutor; ordem do Apêndice 7, DDP_035).
+   Tamanho 0 = descobrir lendo até ao fim. Os que não existem no cartão (ex.: G2 versão 1 sem 0525–0530) são saltados. */
+const EFS2=[
+  [0xC101,0,0,'Certificado de assinatura (G2)'],[0xC108,0,0,'Certificado da autoridade (G2)'],[0xC109,0,0,'Certificado de ligação (G2)'],
+  [0x0501,17,1,'Identificação da aplicação (G2)'],[0x0525,10,1,'Identificação da aplicação V2'],[0x0520,143,1,'Identificação do condutor (G2)'],
+  [0x0521,53,1,'Carta de condução (G2)'],[0x0502,0,1,'Eventos (G2)'],[0x0503,0,1,'Avarias (G2)'],[0x0504,0,1,'Atividades (G2)'],
+  [0x0505,0,1,'Veículos utilizados (G2)'],[0x0506,0,1,'Locais (G2)'],[0x0507,19,1,'Utilização atual (G2)'],[0x0508,46,1,'Controlos (G2)'],
+  [0x0522,0,1,'Condições específicas (G2)'],[0x0523,0,1,'Unidades do veículo (G2)'],[0x0524,0,1,'Posições GNSS (G2)'],
+  [0x0526,0,1,'Autenticação dos locais'],[0x0527,0,1,'Autenticação das posições GNSS'],[0x0528,0,1,'Passagens de fronteira'],
+  [0x0529,0,1,'Cargas e descargas'],[0x0530,0,1,'Tipo de carga']
 ];
 function tlv(fid,app,dados){
   const b=new Uint8Array(5+dados.length);
@@ -968,6 +981,37 @@ async function rdLerCartao(){
       await new Promise(s=>setTimeout(s,0));
     }
     if(!ficheiro.length)throw new Error('Não saiu nada do cartão.');
+    // 2.ª geração: os cartões G2 têm também a aplicação G1 (já lida); a G2 traz posições GNSS, fronteiras e cargas/descargas
+    let g2=false;
+    try{g2=await selApp(AID2)}catch(e){g2=false}
+    if(g2){
+      rlog('Cartão de 2.ª geração: a ler também a aplicação G2…','ok');
+      const tam2={};
+      RD.prog.total+=40000;rprog();
+      for(const [fid,fixo,ass,nome] of EFS2){
+        RD.prog.etapa='A ler: '+nome;rprog();
+        let ok=false;try{ok=await selEF(fid)}catch(e){}
+        if(!ok){rlog('· '+nome+': não existe no cartão','dim');continue}
+        let hashOk=false;
+        if(ass){try{hashOk=(await apdu(new Uint8Array([0x80,0x2A,0x90,0x00]))).sw===0x9000}catch(e){}}
+        let dados;
+        try{dados=await lerEF(fixo||tam2[fid]||0,n=>{RD.prog.feito=Math.min(RD.prog.feito+n,RD.prog.total-1);rprog()})}
+        catch(e){rlog('· '+nome+': '+e.message,'warn');continue}
+        if(!dados.length){rlog('· '+nome+': vazio','dim');continue}
+        ficheiro=cat(ficheiro,tlv(fid,2,dados));
+        rlog('· '+nome+': '+dados.length+' bytes','ok');
+        if(fid===0x0501&&dados.length>=11){ // tamanhos com a mesma posição que na G1: atividades, veículos (48 bytes) e locais (21 bytes, contador de 2 bytes)
+          tam2[0x0504]=4+(dados[5]<<8|dados[6]);tam2[0x0505]=2+(dados[7]<<8|dados[8])*48;tam2[0x0506]=2+(dados[9]<<8|dados[10])*21;
+        }
+        if(ass){
+          let sig=null;
+          try{sig=hashOk?await assinaturaSo(0x00):await assinatura(0x00)}catch(e){}
+          if(sig)ficheiro=cat(ficheiro,tlv(fid,3,sig));else semAss++;
+        }
+        await new Promise(s=>setTimeout(s,0));
+      }
+      RD.prog.feito=RD.prog.total;rprog();
+    }
     if(semAss)rlog(semAss+' ficheiro(s) sem assinatura digital — os dados estão cá, mas este .ddd não serve como cópia oficial.','warn');
     RD.ddd=ficheiro;
     const p=parseDDD(ficheiro.buffer.slice(ficheiro.byteOffset,ficheiro.byteOffset+ficheiro.byteLength));
@@ -2635,6 +2679,24 @@ function feriasBind(){
     if(a&&confirm(`Apagar ${ausTipo(a.tipo)[1].toLowerCase()} de ${dPT(a.ini)} a ${dPT(a.fim)}?`)){S.aus=S.aus.filter(x=>x.id!==a.id);if(AUSD.id===a.id)AUSD={id:'',tipo:'ferias',ini:'',fim:'',nota:''};save();rebuild()}});
   $('#aDirG').onclick=()=>{const v=parseInt($('#aDir').value,10);if(!(v>=0&&v<=60)){alert('Escreve um número de dias entre 0 e 60.');return}S.feriasDir=v;save();render()};
 }
+/* códigos de país do tacógrafo (NationNumeric, Anexo IC; lista do JRC) */
+const PAIS_COD={0x01:'A',0x02:'AL',0x03:'AND',0x04:'ARM',0x05:'AZ',0x06:'B',0x07:'BG',0x08:'BIH',0x09:'BY',0x0A:'CH',0x0B:'CY',0x0C:'CZ',0x0D:'D',0x0E:'DK',0x0F:'E',
+  0x10:'EST',0x11:'F',0x12:'FIN',0x13:'FL',0x15:'UK',0x16:'GE',0x17:'GR',0x18:'H',0x19:'HR',0x1A:'I',0x1B:'IRL',0x1C:'IS',0x1D:'KZ',0x1E:'L',0x1F:'LT',
+  0x20:'LV',0x21:'M',0x22:'MC',0x23:'MD',0x24:'MK',0x25:'N',0x26:'NL',0x27:'P',0x28:'PL',0x29:'RO',0x2A:'RSM',0x2B:'RUS',0x2C:'S',0x2D:'SK',0x2E:'SLO',
+  0x2F:'TM',0x30:'TR',0x31:'UA',0x32:'V',0x34:'MNE',0x35:'SRB',0x36:'UZ',0x37:'TJ',0x38:'KG',0xFD:'EC',0xFE:'EUR',0xFF:'WLD'};
+const paisTxt=c=>PAIS_COD[c]||('0x'+(c||0).toString(16).toUpperCase());
+const geoTxt=(la,lo)=>la==null||lo==null?'—':`<a href="https://www.openstreetmap.org/?mlat=${la.toFixed(4)}&mlon=${lo.toFixed(4)}#map=12/${la.toFixed(4)}/${lo.toFixed(4)}" target="_blank" rel="noopener">${la.toFixed(4)}, ${lo.toFixed(4)}</a>`;
+/* registos automáticos do tacógrafo inteligente versão 2 (cartão G2): passagens de fronteira e cargas/descargas */
+function g2HTML(){
+  if(!FRONT.length&&!CARGAS.length)return '';
+  const q=m=>dPT(dISO(new Date(L(m)*60000)))+' '+clk(L(m));
+  const OP={1:'Carga',2:'Descarga',3:'Carga e descarga'};
+  const fr=FRONT.slice(-60).reverse().map(x=>`<tr><td>${q(x.t/60)}</td><td>${paisTxt(x.de)} → <b>${paisTxt(x.para)}</b></td><td class="t">${x.odo} km</td><td>${geoTxt(x.lat,x.lon)}</td></tr>`).join('');
+  const cg=CARGAS.slice(-60).reverse().map(x=>`<tr><td>${q(x.t/60)}</td><td>${OP[x.tipo]||x.tipo}</td><td class="t">${x.odo} km</td><td>${geoTxt(x.lat,x.lon)}</td></tr>`).join('');
+  return `<h2>Tacógrafo inteligente (cartão G2)</h2><div class="note">Registos automáticos do tacógrafo inteligente versão 2 (Reg. 2021/1228): passagens de fronteira e operações de carga/descarga, com a posição GNSS.</div>
+  ${fr?`<h3>Passagens de fronteira</h3><div class="tw"><table><tr><th>Data</th><th>País</th><th>Odómetro</th><th>Posição</th></tr>${fr}</table></div>`:''}
+  ${cg?`<h3>Cargas e descargas</h3><div class="tw"><table><tr><th>Data</th><th>Operação</th><th>Odómetro</th><th>Posição</th></tr>${cg}</table></div>`:''}`;
+}
 function destinos(){
   const agg=S.dest.map(([nome,kw])=>{
     const rs=ROWS.filter(r=>r.obs.toLowerCase().includes(kw.toLowerCase()));
@@ -2643,7 +2705,7 @@ function destinos(){
   const rows=agg.map((a,i)=>`<tr><td>${esc(a.nome)}</td><td class="note">${esc(a.kw)}</td><td class="t">${a.dias}</td><td class="t">${hm(a.h)}</td><td class="t">${hm(a.c)}</td><td class="t">${a.km}</td><td class="t">${a.dias?Math.round(a.km/a.dias):0}</td><td><button class="btn danger dDel" data-i="${i}" aria-label="Remover">✕</button></td></tr>`).join('');
   return `
   <div class="tw"><table><tr><th>Destino</th><th>Palavra-chave</th><th>Dias</th><th>Horas</th><th>Condução</th><th>KM</th><th>KM/dia</th><th></th></tr>${rows}</table></div>
-  <div class="row"><input id="dNome" placeholder="Destino"><input id="dKw" placeholder="palavra-chave"><button class="btn amber" id="dAdd">Adicionar destino</button></div>`;
+  <div class="row"><input id="dNome" placeholder="Destino"><input id="dKw" placeholder="palavra-chave"><button class="btn amber" id="dAdd">Adicionar destino</button></div>${g2HTML()}`;
 }
 
 /* ---- Extras ---- */

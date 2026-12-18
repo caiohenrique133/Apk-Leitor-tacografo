@@ -124,7 +124,8 @@
     return [[p.gen===2,'geração 2 detetada',p.gen],[p.places.length===2&&p.places[1].pais===ES,'2 locais G2',p.places],
       [p.fronteiras&&p.fronteiras.length===1&&p.fronteiras[0].para===ES&&Math.abs(p.fronteiras[0].lat-39.0867)<0.001,'1 passagem de fronteira com coordenadas',p.fronteiras],
       [p.cargas&&p.cargas.length===1&&p.cargas[0].tipo===1,'1 operação de carga',p.cargas],[p.gnss&&p.gnss.length===1,'1 posição GNSS (3h de condução)',p.gnss],
-      [p.days.length===2,'atividades lidas',p.days.length]];
+      [p.days.length===2,'atividades lidas',p.days.length],
+      [(()=>{TAB='destinos';render();const h=document.querySelector('#main').innerHTML;return /Passagens de fronteira/.test(h)&&/P → <b>E<\/b>/.test(h)&&/Carga/.test(h)})(),'aba Destinos mostra fronteiras e cargas',null]];
   });
   caso('cartão G1: geração 1 (o 1.º byte de 0x0501 é o tipo de cartão, não a geração)',()=>{
     const p=parseDDD(mkDDD({dias:mkDias('2026-11-03',1,()=>({m:DIA}))}));
@@ -196,10 +197,58 @@
     return [[!!r,'há um semanal reduzido',R.rests],[!tem(R,'comp').length,'sem infração (prazo até 29/11)',tem(R,'comp')]];
   });
 
-  g.correrCenarios=function(filtro){
+  // leitura do cartão por APDU com um cartão simulado (G1 + G2): verifica a seleção das duas aplicações e o .ddd montado
+  const cartaoSimulado=(buf,comG2)=>{
+    const u=new Uint8Array(buf),fs={0:{},2:{}};let i=0;
+    while(i+5<=u.length){const fid=u[i]<<8|u[i+1],app=u[i+2],n=u[i+3]<<8|u[i+4];if(app===0||app===2)fs[app][fid]=u.slice(i+5,i+5+n);i+=5+n}
+    if(!comG2)fs[2]={};
+    const log=[];let app=null,ef=null;
+    const r=(d,sw)=>({dados:d||new Uint8Array(0),sw});
+    const eq=(a,b)=>a.length===b.length&&a.every((x,k)=>x===b[k]);
+    const fake=async c=>{c=[...c];log.push(c.slice(0,4).map(x=>x.toString(16).padStart(2,'0')).join(''));
+      if(c[1]===0xA4&&c[2]===0x04){const aid=c.slice(5,11);
+        if(eq(aid,[0xFF,0x54,0x41,0x43,0x48,0x4F])){app=0;return r(null,0x9000)}
+        if(eq(aid,[0xFF,0x53,0x4D,0x52,0x44,0x54])&&Object.keys(fs[2]).length){app=2;return r(null,0x9000)}
+        return r(null,0x6A82)}
+      if(c[1]===0xA4&&c[2]===0x02){const fid=c[5]<<8|c[6];if(app!=null&&fs[app][fid]){ef=fs[app][fid];return r(null,0x9000)}ef=null;return r(null,0x6A82)}
+      if(c[1]===0xB0){if(!ef)return r(null,0x6986);const off=(c[2]&0x7F)<<8|c[3],le=c[4]||256;
+        if(off>=ef.length)return r(null,0x6B00);const d=ef.slice(off,off+le);return r(d,d.length<le?0x6282:0x9000)}
+      if(c[0]===0x80&&c[1]===0x2A)return r(null,0x9000);
+      if(c[1]===0x2A&&c[2]===0x9E)return r(new Uint8Array(c[4]===0?64:128).fill(7),0x9000);
+      return r(null,0x6D00)};
+    return {fake,log};
+  };
+  const tags=ab=>{const u=new Uint8Array(ab),t=[];let i=0;while(i+5<=u.length){t.push((u[i]<<8|u[i+1]).toString(16).padStart(4,'0')+'.'+u[i+2]);i+=5+(u[i+3]<<8|u[i+4])}return t};
+  const leCartao=async(buf,comG2)=>{
+    const sim=cartaoSimulado(buf,comG2);
+    apdu=sim.fake;ccidLigaCartao=async()=>new Uint8Array([0x3B,0x02,0x14,0x50]);ccidParametros=async()=>{};
+    RAW=[];RD.log=[];await rdLerCartao();
+    return {sim,ddd:RD.ddd,log:RD.log.map(l=>l.t)};
+  };
+  caso('leitor: cartão G2 simulado — lê a aplicação G1 e a G2 (AID FF 53 4D 52 44 54)',async()=>{
+    const dias=mkDias('2026-11-03',2,i=>i===0?{m:DIA}:null);
+    const buf=mkDDD({dias,locais:[{t:'2026-11-03T07:00:00Z',tipo:0,pais:PT}],g2:{locais:[{t:'2026-11-03T07:00:00Z',tipo:0,pais:PT,lat:3928.5,lon:-832.1}],
+      fronteiras:[{t:'2026-11-03T12:00:00Z',de:PT,para:ES,lat:4200.0,lon:-850.0}],cargas:[{t:'2026-11-03T08:00:00Z',tipo:2}]}});
+    const L=await leCartao(buf,true);
+    const t=L.ddd?tags(L.ddd.buffer.slice(L.ddd.byteOffset,L.ddd.byteOffset+L.ddd.byteLength)):[];
+    const p=L.ddd?parseDDD(L.ddd.buffer.slice(L.ddd.byteOffset,L.ddd.byteOffset+L.ddd.byteLength)):{};
+    return [[L.sim.log.includes('00a4040c'),'SELECT por AID enviado',L.sim.log.slice(0,3)],
+      [t.includes('0504.0')&&t.includes('0504.1'),'atividades G1 + assinatura (apêndices 00/01)',t],
+      [t.includes('0528.2')&&t.includes('0528.3')&&t.includes('0529.2'),'fronteiras e cargas G2 + assinatura (apêndices 02/03)',t],
+      [p.gen===2&&p.fronteiras.length===1&&p.cargas.length===1&&p.days.length===2,'o .ddd montado lê-se como G2',{gen:p.gen,fr:p.fronteiras,cg:p.cargas,dias:(p.days||[]).length}],
+      [ROWS.length===1,'atividades carregadas na app',ROWS.length],[!L.log.some(x=>/Falhou/.test(x)),'sem erros no registo',L.log.slice(-4)]];
+  });
+  caso('leitor: cartão G1 simulado continua a funcionar (sem aplicação G2)',async()=>{
+    const dias=mkDias('2026-11-03',2,i=>i===0?{m:DIA}:null);
+    const L=await leCartao(mkDDD({dias,g2:{}}),false);
+    const t=L.ddd?tags(L.ddd.buffer.slice(L.ddd.byteOffset,L.ddd.byteOffset+L.ddd.byteLength)):[];
+    return [[t.length&&t.every(x=>/\.[01]$/.test(x)),'só blocos G1',t],[ROWS.length===1,'atividades carregadas',ROWS.length],[!L.log.some(x=>/Falhou/.test(x)),'sem erros',L.log.slice(-3)]];
+  });
+
+  g.correrCenarios=async function(filtro){
     const out=[];
     for(const c of C){if(filtro&&!c.nome.includes(filtro))continue;
-      let checks;try{checks=c.fn().map(([ok,txt,obtido])=>({ok:!!ok,txt,obtido}))}catch(e){checks=[{ok:false,txt:'exceção: '+e.message+' '+(e.stack||'').split('\n')[1]}]}
+      let checks;try{checks=(await c.fn()).map(([ok,txt,obtido])=>({ok:!!ok,txt,obtido}))}catch(e){checks=[{ok:false,txt:'exceção: '+e.message+' '+(e.stack||'').split('\n')[1]}]}
       out.push({nome:c.nome,checks})}
     return out;
   };
