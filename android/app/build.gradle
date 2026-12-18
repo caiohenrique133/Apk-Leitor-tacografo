@@ -36,3 +36,13 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 }
+
+// O APK leva a app web em assets/www (gerada por «node tools/build.mjs --android») para arrancar sem rede.
+// Sem esses ficheiros a app só funcionaria com internet: a compilação para aqui com a explicação.
+tasks.register('confirmaAppOffline') {
+    doLast {
+        if (!file('src/main/assets/www/index.html').exists() || !file('src/main/assets/www/versao.json').exists())
+            throw new GradleException('Falta android/app/src/main/assets/www. Na raiz do repositório corre primeiro: npm ci --prefix tools && node tools/build.mjs --android')
+    }
+}
+preBuild.dependsOn 'confirmaAppOffline'
