@@ -411,8 +411,18 @@ tr.aus-out td:first-child{box-shadow:inset 4px 0 0 var(--faint)}
 /* ============ CONSTANTES ============ */
 const ACTN=['Descanso','Disponibilidade','Outros Trabalhos','Condução'];
 const DIAS=['DOM','SEG','TER','QUA','QUI','SEX','SÁB'];
-const FERIADOS=['2026-01-01','2026-02-17','2026-04-03','2026-04-05','2026-04-25','2026-05-01','2026-06-04','2026-06-10','2026-08-15','2026-10-05','2026-11-01','2026-12-01','2026-12-08','2026-12-25',
-'2025-01-01','2025-03-04','2025-04-18','2025-04-20','2025-04-25','2025-05-01','2025-06-10','2025-06-19','2025-08-15','2025-10-05','2025-11-01','2025-12-01','2025-12-08','2025-12-25'];
+/* feriados nacionais de Portugal (e Carnaval), calculados para qualquer ano: fixos + móveis a partir da Páscoa */
+const FERIADOS=(()=>{const out=[],p2=n=>String(n).padStart(2,'0');
+  for(let y=2020;y<=2045;y++){
+    // Páscoa (algoritmo de Meeus/Jones/Butcher)
+    const a=y%19,b=Math.floor(y/100),c=y%100,d=Math.floor(b/4),e=b%4,f=Math.floor((b+8)/25),g=Math.floor((b-f+1)/3),
+      h=(19*a+b-d-g+15)%30,i=Math.floor(c/4),k=c%4,l=(32+2*e+2*i-h-k)%7,m=Math.floor((a+11*h+22*l)/451),
+      mes=Math.floor((h+l-7*m+114)/31),dia=((h+l-7*m+114)%31)+1,pas=Date.UTC(y,mes-1,dia);
+    const rel=n=>new Date(pas+n*864e5).toISOString().slice(0,10);
+    out.push(rel(-47),rel(-2),rel(0),rel(60)); // Carnaval, Sexta-feira Santa, Páscoa, Corpo de Deus
+    for(const md of ['01-01','04-25','05-01','06-10','08-15','10-05','11-01','12-01','12-08','12-25'])out.push(y+'-'+md);
+  }
+  return out.sort()})();
 const APK_URL='https://apk-leitor-tacografo.vercel.app/Tacografo.apk'; // onde se descarrega a app Android
 const REST_TH=420;            // descanso qualificado que separa turnos: ≥7h contínuas
 /* ============ CONTAS: vários condutores no mesmo aparelho, cada um com os seus dados ============ */
