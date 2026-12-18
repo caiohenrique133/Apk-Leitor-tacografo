@@ -204,7 +204,8 @@ try:
 
         # ---------- 3) atualização (opcional) ----------
         if upd:
-            shutil.copytree(os.path.abspath(upd), SERV, dirs_exist_ok=True)
+            # copy (não copy2): data de modificação nova, senão o http.server responde 304 a um sw.js mais antigo
+            shutil.copytree(os.path.abspath(upd), SERV, dirs_exist_ok=True, copy_function=shutil.copy)
             cache_antes = pg.evaluate("caches.keys()")
             srv = servidor()
             ctx.set_offline(False)
@@ -225,6 +226,13 @@ try:
                 R['atualizacao_caches'] = {'antes': cache_antes, 'depois': pg.evaluate("caches.keys()")}
                 R['atualizacao_dados_mantidos'] = pg.evaluate("Object.keys((JSON.parse(localStorage.getItem('tacho_caio_v2')||'{}').man)||{}).length")
             except Exception as e:
+                try:
+                    R['atualizacao_diag'] = pg.evaluate("""async()=>{const r=await navigator.serviceWorker.getRegistration();let u='';
+                      try{await r.update();u='ok'}catch(e){u=String(e)}
+                      return {estado:document.getElementById('estado').textContent,caches:await caches.keys(),onLine:navigator.onLine,update:u,ativo:r.active&&r.active.scriptURL,espera:!!r.waiting,instalando:!!r.installing,
+                        sw:await fetch('sw.js',{cache:'no-store'}).then(x=>x.status+' '+x.headers.get('content-type')).catch(e=>String(e))}}""")
+                except Exception as x:
+                    R['atualizacao_diag'] = str(x)[:200]
                 falha('atualização: ' + str(e)[:200])
         br.close()
 finally:
