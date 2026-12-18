@@ -2955,7 +2955,7 @@ function fisc(){
   const iniMin=Date.parse(ini+'T00:00:00Z')/60000;
   const chk=[
     ['Cartão de condutor válido e identificado',!!IDENT,'Reg. 165/2014'],
-    ['Descarga do cartão dentro dos 28 dias',dl<=28,'Reg. 165/2014, art. 33.º'],
+    ['Descarga do cartão dentro dos 28 dias',dl<=28,'Reg. 581/2010, art. 1.º'],
     ['Registos cobrem 56 dias + dia atual',cov>=56,'Reg. 165/2014, art. 36.º'],
     ['Sem condução diária > 10h na janela',!rowsW.some(r=>r.cond>10*60),'561/2006, art. 6.º/1'],
     ['Máx. 2 extensões a 10h por semana',!weeksW.some(w=>w.ext10>2),'561/2006, art. 6.º/1'],
