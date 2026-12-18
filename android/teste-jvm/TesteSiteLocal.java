@@ -21,10 +21,13 @@ public class TesteSiteLocal {
         SiteLocal s = new SiteLocal(c, a[2]);
         s.iniciar();
         String H = "https://" + SiteLocal.HOST;
+        // versão do APK (ex.: 5.3) lida do versao.json gerado pelo build — o teste não depende do número da versão
+        String V = new String(Files.readAllBytes(new File(a[0], "versao.json").toPath()), StandardCharsets.UTF_8)
+            .replaceAll("(?s).*\"versao\"\\s*:\\s*\"([^\"]*)\".*", "$1");
 
         WebResourceResponse r = s.servir("GET", Uri.parse(H + "/"));
         String html = corpo(r);
-        ok(r != null && r.mime.equals("text/html") && html.contains("v5.2 · dados neste aparelho"), "1. / servido do APK (assets/www), sem rede: " + (r == null ? null : r.mime));
+        ok(r != null && r.mime.equals("text/html") && html.contains("v" + V + " · dados neste aparelho"), "1. / servido do APK (assets/www), sem rede: " + (r == null ? null : r.mime));
         r = s.servir("GET", Uri.parse(H + "/fonts/ibm-plex-sans-latin-400-normal.woff2"));
         ok(r != null && r.mime.equals("font/woff2") && r.enc == null, "2. fonte woff2 servida localmente");
         r = s.servir("GET", Uri.parse(H + "/sw.js"));
@@ -37,13 +40,13 @@ public class TesteSiteLocal {
         ok(s.servir("GET", Uri.parse(H + "/../../etc/passwd")) == null && SiteLocal.caminho("/a/../b") == null, "8. caminhos com .. recusados");
         ok(s.servir("GET", Uri.parse("http://" + SiteLocal.HOST + "/")) == null, "9. http (sem s) não é servido");
         ok(s.servir("GET", Uri.parse(H + "/nao-existe.js")) == null, "10. ficheiro desconhecido vai à rede");
-        ok(s.descricao().startsWith("apk|tacografo-v5.2-"), "11. descricao(): " + s.descricao());
+        ok(s.descricao().startsWith("apk|tacografo-v" + V + "-"), "11. descricao(): " + s.descricao());
 
         // atualização a partir do «site»
         boolean nova = s.atualizar(true);
         ok(nova, "12. atualizar(): versão nova descarregada e instalada");
         html = corpo(s.servir("GET", Uri.parse(H + "/index.html")));
-        ok(html != null && html.contains("v5.2-teste · dados neste aparelho"), "13. depois da atualização, index.html é o novo");
+        ok(html != null && html.contains("v" + V + "-teste · dados neste aparelho"), "13. depois da atualização, index.html é o novo");
         ok(s.descricao().startsWith("atualizado|"), "14. descricao(): " + s.descricao());
         ok(!s.atualizar(true), "15. segunda verificação: nada de novo");
         ok(!s.atualizar(false), "16. verificação não forçada dentro dos 30 min: não vai à rede");
@@ -72,7 +75,7 @@ public class TesteSiteLocal {
             SiteLocal s5 = new SiteLocal(c, a[2]); s5.iniciar();
             boolean inst = s5.atualizar(true);
             String h5 = corpo(s5.servir("GET", Uri.parse(H + "/index.html")));
-            ok(!inst && h5.contains("v5.2 · dados neste aparelho") && !new File(a[1], "www-novo").exists(), "20. ficheiro corrompido no site: atualização recusada, fica tudo como estava");
+            ok(!inst && h5.contains("v" + V + " · dados neste aparelho") && !new File(a[1], "www-novo").exists(), "20. ficheiro corrompido no site: atualização recusada, fica tudo como estava");
         }
         System.out.println(falhas == 0 ? "RESULTADO: OK" : "RESULTADO: " + falhas + " FALHA(S)");
         System.exit(falhas == 0 ? 0 : 1);
