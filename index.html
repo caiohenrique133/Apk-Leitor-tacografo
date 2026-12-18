@@ -468,20 +468,35 @@ function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&l
 /* ============ PARSER .DDD/.ESM (Anexo 1B/1C) ============ */
 function parseDDD(buf){
   const u=new Uint8Array(buf), dv=new DataView(buf);
-  const B={};let i=0;
+  // B: dados da aplicação de 1.ª geração (apêndice 00) · B2: dados da aplicação de 2.ª geração (apêndice 02)
+  // (Reg. Execução 2016/799, Anexo IC, Apêndice 7 — DDP_041: etiqueta = FID + apêndice; 01/03 são assinaturas)
+  const B={},B2={};let i=0;
   while(i+5<=u.length){
     const fid=(u[i]<<8|u[i+1]), app=u[i+2], ln=dv.getUint16(i+3);
     if(i+5+ln>u.length)break;
     if(app===0){(B[fid]=B[fid]||[]).push(buf.slice(i+5,i+5+ln))}
+    else if(app===2){(B2[fid]=B2[fid]||[]).push(buf.slice(i+5,i+5+ln))}
     i+=5+ln;
   }
   const txt=(ab,o,n)=>{let s='';const a=new Uint8Array(ab,o,n);for(const c of a)if(c>=32)s+=String.fromCharCode(c);return s.trim()};
   const t4=(ab,o)=>new DataView(ab).getUint32(o);
-  const out={days:[],vehicles:[],places:[],events:[],faults:[],controls:[],ident:null,dl:null,gen:B[0x0501]?(new Uint8Array(B[0x0501][0])[0]>=2?2:1):1};
-  if(B[0x0520]){const ab=B[0x0520][0];out.ident={card:txt(ab,1,16),ap:txt(ab,66,35),nome:txt(ab,102,35)}}
-  if(B[0x050e])out.dl=t4(B[0x050e][0],0);
-  if(B[0x0504]){
-    const ab=B[0x0504][0], dv2=new DataView(ab);
+  const u24=(a,o)=>a[o]<<16|a[o+1]<<8|a[o+2];
+  // GeoCoordinates (2.ª geração): inteiro com sinal de 3 bytes, ±GGMM.M × 10; 7FFFFF = posição desconhecida
+  const geo=(a,o)=>{let v=u24(a,o);if(v===0x7FFFFF)return null;if(v&0x800000)v-=0x1000000;
+    const s=v<0?-1:1;v=Math.abs(v);return s*(Math.floor(v/1000)+(v%1000)/600)};
+  // GNSSPlaceRecord: hora(4) precisão(1) latitude(3) longitude(3) = 11 bytes
+  const gnss=(ab,o)=>{const a=new Uint8Array(ab);return {tg:t4(ab,o),prec:a[o+4],lat:geo(a,o+5),lon:geo(a,o+8)}};
+  // geração: há dados da aplicação G2 no ficheiro (o 1.º byte do EF 0501 é o tipo de cartão, não a geração)
+  const out={days:[],vehicles:[],places:[],events:[],faults:[],controls:[],cond:[],fronteiras:[],cargas:[],gnss:[],ident:null,dl:null,
+    gen:Object.keys(B2).length?2:1};
+  const ID=B[0x0520]||B2[0x0520];
+  if(ID){const ab=ID[0];out.ident={card:txt(ab,1,16),ap:txt(ab,66,35),nome:txt(ab,102,35),pais:new Uint8Array(ab)[0]}}
+  const CD=B[0x050e]||B2[0x050e];
+  if(CD)out.dl=t4(CD[0],0);
+  // atividades: o mesmo formato nas duas gerações; usa a G1 e, se faltar, a G2
+  const ACT=B[0x0504]||B2[0x0504];
+  if(ACT){
+    const ab=ACT[0], dv2=new DataView(ab);
     const pOld=dv2.getUint16(0), pNew=dv2.getUint16(2), N=ab.byteLength-4;
     const U8=new Uint8Array(ab);
     const rd=(off,n)=>{off=((off%N)+N)%N;const r=new Uint8Array(n);for(let k=0;k<n;k++)r[k]=U8[4+((off+k)%N)];return r};
@@ -494,7 +509,8 @@ function parseDDD(buf){
       const nA=(recLen-12)>>1, raw=rd(off+12,nA*2), ch=[];
       for(let k=0;k<nA;k++){
         const v=raw[2*k]<<8|raw[2*k+1];
-        ch.push({t:Math.floor(ts/60)+(v&0x7FF),a:(v>>11)&3,ins:((v>>13)&1)===0,kn:((v>>14)&1)===1});
+        // bit 15 ranhura (0 condutor, 1 ajudante) · bit 14 com o cartão inserido: 1 = tripulação; retirado: 1 = atividade conhecida (entrada manual)
+        ch.push({t:Math.floor(ts/60)+(v&0x7FF),a:(v>>11)&3,ins:((v>>13)&1)===0,kn:((v>>14)&1)===1,sl:(v>>15)&1});
       }
       return {prev,recLen,ok:true,dia:{ts,dist,ch}};
     };
@@ -517,21 +533,43 @@ function parseDDD(buf){
     }
     out.days.push(...[...vistos.values()].sort((a,b)=>a.ts-b.ts));
   }
-  if(B[0x0505]){
-    const ab=B[0x0505][0],n=(ab.byteLength-2)/31|0,dv2=new DataView(ab);
-    for(let k=0;k<n;k++){const o=2+k*31,f=dv2.getUint32(o+6);
-      if(f>500000000)out.vehicles.push({o1:(dv2.getUint16(o)<<8|new Uint8Array(ab)[o+2]),o2:(dv2.getUint16(o+3)<<8|new Uint8Array(ab)[o+5]),first:f,last:dv2.getUint32(o+10),reg:txt(ab,o+15,14)});}
-  }
+  // veículos: G1 ponteiro(2) + 31 bytes · G2 ponteiro(2) + 48 bytes (+ VIN)
+  const veic=(ab,R)=>{const n=(ab.byteLength-2)/R|0,dv2=new DataView(ab),a=new Uint8Array(ab);
+    for(let k=0;k<n;k++){const o=2+k*R,f=dv2.getUint32(o+6);
+      if(f>500000000)out.vehicles.push({o1:u24(a,o),o2:u24(a,o+3),first:f,last:dv2.getUint32(o+10),reg:txt(ab,o+15,14),vin:R===48?txt(ab,o+31,17):''})}};
+  if(B[0x0505])veic(B[0x0505][0],31);else if(B2[0x0505])veic(B2[0x0505][0],48);
+  // locais (símbolo do país): G1 ponteiro(1) + 10 bytes · G2 ponteiro(2) + 21 bytes (+ posição GNSS)
   if(B[0x0506]){
     const ab=B[0x0506][0],n=(ab.byteLength-1)/10|0,dv2=new DataView(ab),u2=new Uint8Array(ab);
     for(let k=0;k<n;k++){const o=1+k*10,t=dv2.getUint32(o);
       if(t>500000000)out.places.push({t,tipo:u2[o+4],pais:u2[o+5]});}
   }
-  const evParse=(fid,arr)=>{if(!B[fid])return;const ab=B[fid][0],n=ab.byteLength/24|0,dv2=new DataView(ab),u2=new Uint8Array(ab);
+  if(B2[0x0506]){
+    const ab=B2[0x0506][0],n=(ab.byteLength-2)/21|0,dv2=new DataView(ab),u2=new Uint8Array(ab);
+    for(let k=0;k<n;k++){const o=2+k*21,t=dv2.getUint32(o);
+      if(t>500000000){const g=gnss(ab,o+10);out.places.push({t,tipo:u2[o+4],pais:u2[o+5],lat:g.lat,lon:g.lon})}}
+  }
+  // condições específicas: 1 fora de âmbito (OUT) início · 2 OUT fim · 3 ferry/comboio (início) · 4 ferry/comboio fim (G2)
+  // G1: 56 registos de 5 bytes sem ponteiro · G2: ponteiro(2) + registos de 5 bytes
+  const cond=(ab,o0)=>{const dv2=new DataView(ab),u2=new Uint8Array(ab);
+    for(let o=o0;o+5<=ab.byteLength;o+=5){const t=dv2.getUint32(o);if(t>500000000&&u2[o+4]>=1&&u2[o+4]<=4)out.cond.push({t,tipo:u2[o+4]})}};
+  if(B[0x0522])cond(B[0x0522][0],0);
+  if(B2[0x0522])cond(B2[0x0522][0],2);
+  {const m=new Map();for(const c of out.cond)m.set(c.t+'_'+c.tipo,c);out.cond=[...m.values()].sort((a,b)=>a.t-b.t)}
+  // 2.ª geração: posições a cada 3h de condução (0524), passagens de fronteira (0528) e operações de carga/descarga (0529)
+  if(B2[0x0524]){const ab=B2[0x0524][0],dv2=new DataView(ab),a=new Uint8Array(ab);
+    for(let o=2;o+18<=ab.byteLength;o+=18){const t=dv2.getUint32(o);if(t>500000000){const g=gnss(ab,o+4);out.gnss.push({t,lat:g.lat,lon:g.lon,odo:u24(a,o+15)})}}}
+  if(B2[0x0528]){const ab=B2[0x0528][0],a=new Uint8Array(ab);
+    for(let o=2;o+17<=ab.byteLength;o+=17){const g=gnss(ab,o+2);if(g.tg>500000000)out.fronteiras.push({t:g.tg,de:a[o],para:a[o+1],lat:g.lat,lon:g.lon,aut:a[o+13],odo:u24(a,o+14)})}}
+  if(B2[0x0529]){const ab=B2[0x0529][0],dv2=new DataView(ab),a=new Uint8Array(ab);
+    for(let o=2;o+20<=ab.byteLength;o+=20){const t=dv2.getUint32(o);if(t>500000000&&a[o+4]>=1&&a[o+4]<=3){const g=gnss(ab,o+5);out.cargas.push({t,tipo:a[o+4],lat:g.lat,lon:g.lon,odo:u24(a,o+17)})}}}
+  for(const k of ['gnss','fronteiras','cargas'])out[k].sort((a,b)=>a.t-b.t);
+  const evParse=(fid,arr)=>{const E=B[fid]||B2[fid];if(!E)return;const ab=E[0],n=ab.byteLength/24|0,dv2=new DataView(ab),u2=new Uint8Array(ab);
     for(let k=0;k<n;k++){const o=k*24,b=dv2.getUint32(o+1);
       if(b>500000000)arr.push({tipo:u2[o],ini:b,fim:dv2.getUint32(o+5),reg:txt(ab,o+10,14)});}};
   evParse(0x0502,out.events);evParse(0x0503,out.faults);
-  if(B[0x0508]){const ab=B[0x0508][0],u2=new Uint8Array(ab),dv2=new DataView(ab),t=dv2.getUint32(1);
+  const CT=B[0x0508]||B2[0x0508];
+  if(CT){const ab=CT[0],u2=new Uint8Array(ab),dv2=new DataView(ab),t=dv2.getUint32(1);
     if(t>500000000)out.controls.push({tipo:u2[0],t,card:txt(ab,6,16),reg:txt(ab,24,14)});}
   return out;
 }
@@ -1187,13 +1225,19 @@ function salarioMeses(){
 function eur(v){return (Math.round(v*100)/100).toFixed(2).replace('.',',')+' €'}
 
 /* ============ MOTOR: linha temporal global → turnos ============ */
-let DIAS_TRAB=new Set(),SEGS=[],SHIFTS=[],ROWS=[],RESTS=[],WEEKS=[],MONTHS={},BIPER=[],IDENT=null,DL=null,VEHS=[],CTRLS=[],EVTS=[],REINT=[],PLACES=[],UNK=[],ULTREG=0;
+let DIAS_TRAB=new Set(),SEGS=[],SHIFTS=[],ROWS=[],RESTS=[],WEEKS=[],MONTHS={},BIPER=[],IDENT=null,DL=null,VEHS=[],CTRLS=[],EVTS=[],REINT=[],PLACES=[],UNK=[],ULTREG=0,
+    CONDESP=[],OUTS=[],FERRY=[],FRONT=[],CARGAS=[],GNSSP=[],GEN=1;
 function rebuild(){
   const evMap=new Map(), distMap={};
-  IDENT=null;DL=null;VEHS=[];CTRLS=[];EVTS=[];
-  const plMap=new Map();
+  IDENT=null;DL=null;VEHS=[];CTRLS=[];EVTS=[];GEN=1;
+  const plMap=new Map(),cdMap=new Map(),frMap=new Map(),cgMap=new Map(),gpMap=new Map();
   for(const f of RAW){
-    for(const pl of (f.places||[]))plMap.set(pl.t+'_'+pl.tipo,pl);
+    for(const pl of (f.places||[])){const o=plMap.get(pl.t+'_'+pl.tipo);plMap.set(pl.t+'_'+pl.tipo,o&&o.lat!=null&&pl.lat==null?o:pl)}
+    for(const c of (f.cond||[]))cdMap.set(c.t+'_'+c.tipo,c);
+    for(const x of (f.fronteiras||[]))frMap.set(x.t+'_'+x.para,x);
+    for(const x of (f.cargas||[]))cgMap.set(x.t+'_'+x.tipo,x);
+    for(const x of (f.gnss||[]))gpMap.set(x.t,x);
+    if(f.gen===2)GEN=2;
     if(f.ident)IDENT=f.ident;
     if(f.dl&&(!DL||f.dl>DL))DL=f.dl;
     VEHS.push(...f.vehicles);CTRLS.push(...f.controls);EVTS.push(...f.events.map(e=>({...e,fault:false})),...f.faults.map(e=>({...e,fault:true})));
@@ -1207,17 +1251,20 @@ function rebuild(){
     }
   }
   const ev=[...evMap.values()].sort((a,b)=>a.t-b.t);
+  CONDESP=[...cdMap.values()].sort((a,b)=>a.t-b.t);
+  FRONT=[...frMap.values()].sort((a,b)=>a.t-b.t);CARGAS=[...cgMap.values()].sort((a,b)=>a.t-b.t);GNSSP=[...gpMap.values()].sort((a,b)=>a.t-b.t);
   SEGS=[];
   for(let j=0;j<ev.length;j++){
     const end=j+1<ev.length?ev[j+1].t:ev[j].t;
-    if(end>ev[j].t)SEGS.push({t0:ev[j].t,t1:end,a:ev[j].a,ins:ev[j].ins});
+    // crew: cartão inserido com o bit de tripulação (art. 4.º o) · sl: 1 = cartão na ranhura do ajudante
+    if(end>ev[j].t)SEGS.push({t0:ev[j].t,t1:end,a:ev[j].a,ins:ev[j].ins,crew:ev[j].ins&&ev[j].kn===true,sl:ev[j].sl||0});
   }
   // períodos longos com o cartão retirado registados como trabalho/disponibilidade
   // (entrada manual errada) são tratados como descanso para separar os turnos
   // funde segmentos contíguos com a mesma atividade e o mesmo estado do cartão
   // (ex.: período noturno cortado pela meia-noite)
   {const M=[];for(const s of SEGS){const p=M[M.length-1];
-    if(p&&p.a===s.a&&p.ins===s.ins&&p.t1===s.t0)p.t1=s.t1;else M.push(s)}SEGS=M}
+    if(p&&p.a===s.a&&p.ins===s.ins&&p.crew===s.crew&&p.sl===s.sl&&p.t1===s.t0)p.t1=s.t1;else M.push(s)}SEGS=M}
   // dias inseridos manualmente (discos): sobrepõem-se ao que existir na mesma hora
   const MSEG=manualSegs();
   PLACES=[...plMap.values()].sort((a,b)=>a.t-b.t);
@@ -1237,23 +1284,57 @@ function rebuild(){
   {const F=[];for(const s of SEGS){const p=F[F.length-1];
     if(p&&s.t0>p.t1)F.push({t0:p.t1,t1:s.t0,a:0,ins:false});F.push(s)}SEGS=F}
   {const M=[];for(const s of SEGS){const p=M[M.length-1];
-    if(p&&p.a===s.a&&p.ins===s.ins&&!!p.man===!!s.man&&!!p.est===!!s.est&&!!p.nosplit===!!s.nosplit&&p.t1===s.t0)p.t1=s.t1;else M.push(s)}SEGS=M}
+    if(p&&p.a===s.a&&p.ins===s.ins&&!!p.man===!!s.man&&!!p.est===!!s.est&&!!p.nosplit===!!s.nosplit&&!!p.crew===!!s.crew&&(p.sl||0)===(s.sl||0)&&p.t1===s.t0)p.t1=s.t1;else M.push(s)}SEGS=M}
+  // condução fora do âmbito (OUT, art. 3.º do Reg. 561/2006): não conta para os limites de condução;
+  // é «outro trabalho» (art. 4.º e) e continua a contar como tempo de trabalho
+  OUTS=[];{let ab=null;for(const c of CONDESP){const m=Math.floor(c.t/60);
+      if(c.tipo===1){if(ab==null)ab=m}else if(c.tipo===2&&ab!=null){if(m>ab)OUTS.push({t0:ab,t1:m});ab=null}}
+    if(ab!=null){ // sem registo de fim: o OUT termina quando o cartão é retirado (ou no fim dos dados)
+      const fim=SEGS.find(g=>g.t0>=ab&&!g.ins&&!g.man);OUTS.push({t0:ab,t1:fim?fim.t0:(SEGS.length?SEGS[SEGS.length-1].t1:ab)})}}
+  if(OUTS.length){const N=[];
+    for(const s of SEGS){if(s.a!==3||s.man){N.push(s);continue}
+      let pd=[s];for(const o of OUTS){const nx=[];for(const p of pd){
+        if(p.out||p.t1<=o.t0||p.t0>=o.t1){nx.push(p);continue}
+        if(p.t0<o.t0)nx.push({...p,t1:o.t0});nx.push({...p,t0:Math.max(p.t0,o.t0),t1:Math.min(p.t1,o.t1),a:2,out:true});if(p.t1>o.t1)nx.push({...p,t0:o.t1})}pd=nx}
+      N.push(...pd)}
+    SEGS=N}
+  // travessia de ferry/comboio (art. 9.º/1): o descanso diário regular (ou semanal) pode ser interrompido no máximo 2 vezes,
+  // por outras atividades que não passem de 1 h no total. As interrupções ficam dentro do descanso (marcadas fer).
+  FERRY=[];
+  for(const c of CONDESP){if(c.tipo!==3)continue;const f=Math.floor(c.t/60);
+    let k=SEGS.findIndex(g=>g.a===0&&g.t1>f);if(k<0)continue;
+    const blocoAct=(i,dir)=>{let j=i,dur=0;while(j>=0&&j<SEGS.length&&SEGS[j].a!==0){dur+=SEGS[j].t1-SEGS[j].t0;j+=dir}return {j,dur,n:Math.abs(j-i)}};
+    let ini=k,fim=k,ints=[],tot=0;
+    const alarga=()=>{while(ini>0&&SEGS[ini-1].a===0)ini--;while(fim+1<SEGS.length&&SEGS[fim+1].a===0)fim++};
+    // para trás (embarque) e para a frente (desembarque): até 2 interrupções, 60 min no total, sempre com descanso dos dois lados
+    for(const dir of [-1,1]){
+      while(ints.length<2){alarga();const st=dir<0?ini-1:fim+1;if(st<0||st>=SEGS.length||SEGS[st].a===0)break;
+        const b=blocoAct(st,dir);if(b.j<0||b.j>=SEGS.length||tot+b.dur>60)break;
+        ints.push(dir<0?[b.j+1,st]:[st,b.j-1]);tot+=b.dur;if(dir<0)ini=b.j;else fim=b.j}}
+    alarga();
+    if(!ints.length)continue;
+    const desc=(SEGS[fim].t1-SEGS[ini].t0)-tot;
+    if(desc<11*60)continue;                 // só um descanso diário regular (≥ 11h) ou semanal pode ser interrompido
+    for(const [a,b] of ints)for(let x=a;x<=b;x++)SEGS[x].fer=true;
+    FERRY.push({t0:SEGS[ini].t0,t1:SEGS[fim].t1,ints:tot,n:ints.length,marca:f});
+  }
   REINT=[];
   for(const s of SEGS){
     if(!s.ins&&s.a!==0&&s.t1-s.t0>=REST_TH){REINT.push({t0:s.t0,t1:s.t1,a:s.a});s.a=0}
   }
   // turnos
-  SHIFTS=[];let cur=null,j=0;
+  SHIFTS=[];let cur=null,j=0,pendFer=0;
   while(j<SEGS.length){
     const s=SEGS[j];
     if(s.a===0){
-      let k=j,e=s.t1,ns=!!s.nosplit;
-      while(k+1<SEGS.length&&SEGS[k+1].a===0){k++;e=SEGS[k].t1;ns=ns||!!SEGS[k].nosplit}
-      if(e-s.t0>=REST_TH&&!ns){if(cur){SHIFTS.push(cur);cur=null}}
+      let k=j,e=s.t1,ns=!!s.nosplit,fi=0;
+      // interrupções de ferry/comboio (fer) fazem parte do descanso
+      while(k+1<SEGS.length&&(SEGS[k+1].a===0||SEGS[k+1].fer)){k++;e=SEGS[k].t1;ns=ns||!!SEGS[k].nosplit;if(SEGS[k].a!==0)fi+=SEGS[k].t1-SEGS[k].t0}
+      if(e-s.t0>=REST_TH&&!ns){if(cur){SHIFTS.push(cur);cur=null}pendFer=fi}
       else if(cur)cur.segs.push({t0:s.t0,t1:e,a:0,ins:s.ins});
       j=k+1;
     }else{
-      if(!cur)cur={segs:[]};
+      if(!cur){cur={segs:[],ferInt:pendFer};pendFer=0}
       cur.segs.push(s);j++;
     }
   }
@@ -1268,7 +1349,7 @@ function rebuild(){
       cond:tot[3],ot:tot[2],disp:tot[1],pausa:tot[0]-esp,esp,
       trabalho:tot[3]+tot[2]+tot[1], jornada:en-st, km:0,
       obs:S.obs[iso]||'', extra:!!S.extra[iso], segs:sh.segs,
-      man:sh.segs.some(g=>g.man), est:sh.segs.some(g=>g.est)};
+      man:sh.segs.some(g=>g.man), est:sh.segs.some(g=>g.est), ferInt:sh.ferInt||0, crew:turnoTripulacao(sh.segs,st)};
   });
   // km do cartão: a distância de cada dia de calendário é repartida pelos turnos conforme a condução feita nesse dia
   // (turnos que passam a meia-noite e dias com 2 turnos deixam de perder ou duplicar km)
@@ -1291,14 +1372,16 @@ function rebuild(){
   //   3h de pausa no turno + 9h a seguir → regular fracionado (art. 4.º g)
   //   9h dentro das 24h   → reduzido  (jornada até 15h, máx. 3 entre semanais)
   //   menos de 9h         → infração
+  //   tripulação múltipla (art. 8.º/5): 9h de descanso dentro de 30h a contar do fim do descanso anterior
   RESTS=[];
   for(let k=0;k<ROWS.length-1;k++){
     const A=ROWS[k],B=ROWS[k+1];
-    const dur=B.st-A.en;                       // descanso real entre turnos
+    const fi=B.ferInt||0;                      // interrupções de ferry/comboio dentro do descanso (não contam como descanso)
+    const dur=B.st-A.en-fi;                    // descanso real entre turnos
     const amp=A.en-A.st;                       // amplitude da jornada
-    const jan=A.st+1440;                       // fim do período de 24h
-    const dentro=Math.max(0,Math.min(B.st,jan)-A.en); // descanso gozado dentro das 24h
-    RESTS.push({iso:A.iso,fim:A.en,ini:B.st,dur,amp,jan,dentro,pausaMax:maiorPausa(A),est:!!A.est});
+    const jan=A.st+(A.crew?1800:1440);         // fim do período de 24h (30h em tripulação)
+    const dentro=Math.max(0,Math.min(B.st,jan)-A.en-fi); // descanso gozado dentro das 24h
+    RESTS.push({iso:A.iso,fim:A.en,ini:B.st,dur,amp,jan,dentro,pausaMax:maiorPausa(A),est:!!A.est,trip:!!A.crew,fer:fi>0});
   }
   let red=0,lastWkEnd=null;
   for(const r of RESTS){
@@ -1306,10 +1389,11 @@ function rebuild(){
     if(r.dur>=45*60){r.status='SEMANAL REGULAR';r.falta=0;red=0;r.weekly=true}
     else if(r.dur>=24*60){r.status='SEMANAL REDUZIDO';r.falta=45*60-r.dur;red=0;r.weekly=true}
     else if(r.dentro>=11*60){r.status='DIÁRIO REGULAR'}
+    else if(r.trip&&r.dentro>=9*60){r.status='DIÁRIO REGULAR'} // art. 8.º/5: em tripulação o mínimo é 9h (derrogação do 8.º/2)
     else if(r.dentro>=9*60&&r.pausaMax>=3*60&&!r.est){r.status='DIÁRIO REGULAR';r.frac=true}
     else if(r.dentro>=9*60){r.status='DIÁRIO REDUZIDO';r.fracDuvida=r.est&&r.pausaMax>=3*60;red++}
     else{r.status='INSUFICIENTE';red++}
-    r.cabe24=r.dentro>=(r.frac?9*60:11*60)||r.weekly&&r.dentro>=11*60; // descanso regular dentro das 24h
+    r.cabe24=r.dentro>=(r.frac||r.trip?9*60:11*60)||r.weekly&&r.dentro>=11*60; // descanso regular dentro das 24h
     r.excede24=r.dentro<9*60;                  // nem um reduzido coube nas 24h
     r.red=red;r.max3=red<=3?'OK':'EXCEDIDO';
     if(r.weekly){r.gap144=lastWkEnd!=null?(ROWS.find(x=>x.en>lastWkEnd)?.st??r.fim)-lastWkEnd:null;
@@ -1413,6 +1497,13 @@ function rebuild(){
   render();
 }
 
+/* tripulação múltipla (art. 4.º o): pelo menos 2 condutores a bordo em todo o turno (a 1.ª hora é opcional).
+   O tacógrafo marca cada mudança de atividade com o estado «tripulação» quando há 2 cartões inseridos. */
+function turnoTripulacao(segs,st){
+  const act=segs.filter(g=>g.a!==0&&g.ins&&!g.man);
+  if(!act.some(g=>g.crew))return false;
+  return act.every(g=>g.crew||g.t1<=st+60);
+}
 /* ============ ALERTAS ============ */
 function maiorPausa(r){ // maior pausa contínua dentro do turno (conta para o descanso fracionado 3h+9h)
   let best=0,run=0,fim=-1;
@@ -1424,14 +1515,18 @@ function maiorPausa(r){ // maior pausa contínua dentro do turno (conta para o d
 }
 function condContinua(){ // art. 7.º: pausa de 45 min ou dividida em ≥15 + ≥30 (por esta ordem)
   // funde segmentos consecutivos da mesma atividade (ex.: descanso cortado pela meia-noite)
+  // tripulação: a pausa de 45 min pode ser gozada no veículo em movimento conduzido pelo outro condutor (art. 7.º, 3.º parágrafo,
+  // Reg. 2020/1054) — no cartão aparece como disponibilidade na ranhura do ajudante, com o estado «tripulação»
+  const pv=s=>s.a===1&&s.crew&&s.sl===1;
   const M=[];for(const s of SEGS){const p=M[M.length-1];
-    if(p&&p.a===s.a&&p.t1===s.t0&&!!p.est===!!s.est)p.t1=s.t1;else M.push({t0:s.t0,t1:s.t1,a:s.a,est:!!s.est});}
+    if(p&&p.a===s.a&&p.t1===s.t0&&!!p.est===!!s.est&&pv(p)===pv(s))p.t1=s.t1;else M.push({t0:s.t0,t1:s.t1,a:s.a,est:!!s.est,crew:!!s.crew,sl:s.sl||0});}
   const out=[];let acc=0,first=false;
   for(const s of M){
     const d=s.t1-s.t0;
     // dias manuais em modo "totais" não têm a distribuição real das pausas: não são avaliados
     if(s.est){acc=0;first=false;continue}
     if(s.a===3){acc+=d;if(acc>270){out.push({t:s.t1,dur:acc});acc=0;first=false}}
+    else if(pv(s)){if(d>=45){acc=0;first=false}}
     else if(s.a===0){ // só o descanso/pausa conta como pausa (a disponibilidade não)
       if(d>=45){acc=0;first=false}
       else if(d>=30&&first){acc=0;first=false}
@@ -1440,11 +1535,54 @@ function condContinua(){ // art. 7.º: pausa de 45 min ou dividida em ≥15 + �
   }
   return out;
 }
+const SEMMIN=10080;
+const segDe=m=>{const d=new Date(L(m)*60000);d.setUTCHours(0,0,0,0);d.setUTCDate(d.getUTCDate()-((d.getUTCDay()+6)%7));return d.getTime()/60000};
+/* art. 8.º/6: o repouso semanal começa o mais tardar no fim de 6 períodos de 24h a contar do fim do anterior.
+   Também quando ainda não há semanal a seguir: se o último turno acabou depois das 144h, o semanal já começou tarde. */
+function semanalTarde(){
+  const out=[],wk=RESTS.filter(r=>r.weekly);
+  for(let k=1;k<wk.length;k++){const gap=wk[k].fim-wk[k-1].ini;if(gap>144*60)out.push({ini:wk[k-1].ini,fim:wk[k].fim,gap})}
+  if(wk.length&&ROWS.length){const ult=wk[wk.length-1].ini,A=ROWS[ROWS.length-1];
+    if(A.st>=ult&&A.en-ult>144*60)out.push({ini:ult,fim:A.en,gap:A.en-ult,aberto:true})}
+  return out;
+}
+/* art. 8.º/6, 2.º parágrafo (Reg. 2020/1054): dois repousos semanais reduzidos SEGUIDOS só são permitidos a quem faz transporte
+   internacional de mercadorias, gozados fora do Estado-Membro de estabelecimento, se em quaisquer 4 semanas seguidas houver
+   pelo menos 4 repousos semanais (2 regulares) e (art. 8.º/6-B) o semanal seguinte for precedido da compensação dos dois.
+   Um repouso de 24–45h que não seja necessário como semanal (o anterior e o seguinte cumprem as 144h) é tratado como diário longo. */
+function reduzidosSeguidos(){
+  const out=[],wk=RESTS.filter(r=>r.weekly);if(!ROWS.length)return out;
+  const sede=S.paisSede||(IDENT&&IDENT.pais)||0x27;
+  const paisEm=t=>{let p=null;for(const x of PLACES){const m=x.t/60;if(m>t+60)break;if(m>=t-720)p=x}return p?p.pais:null};
+  const fimDados=ULTREG||ROWS[ROWS.length-1].en,ini0=segDe(ROWS[0].st);
+  for(let k=1;k<wk.length;k++){
+    const a=wk[k-1],b=wk[k];
+    if(a.status!=='SEMANAL REDUZIDO'||b.status!=='SEMANAL REDUZIDO')continue;
+    const ant=wk[k-2],seg=wk[k+1];
+    if(ant&&ant.dur>=45*60&&b.fim-ant.ini<=144*60)continue;   // o 1.º pode ser um descanso diário longo
+    if(seg&&seg.dur>=45*60&&seg.fim-a.ini<=144*60)continue;   // o 2.º pode ser um descanso diário longo
+    const pa=paisEm(a.fim),pb=paisEm(b.fim);
+    const fora=pa!=null&&pb!=null&&pa!==sede&&pb!==sede;
+    let motivo='';
+    if(!fora)motivo=pa==null||pb==null?'sem símbolo do país no início de um dos descansos':'pelo menos um foi gozado no país de estabelecimento';
+    else{
+      const wA=segDe(a.fim),wB=segDe(b.fim);
+      for(let w0=wB-3*SEMMIN;w0<=wA;w0+=SEMMIN){const w1=w0+4*SEMMIN;
+        if(w0<ini0||w1>fimDados)continue;                    // só janelas de 4 semanas completas nos dados
+        const rs=wk.filter(r=>r.fim>=w0&&r.fim<w1),nr=rs.filter(r=>r.dur>=45*60).length;
+        if(rs.length<4||nr<2){motivo='nas 4 semanas de '+dPT(dISO(new Date(w0*60000)))+' houve '+rs.length+' repousos semanais, '+nr+' regulares (mín. 4, 2 regulares)';break}}
+      const need=(a.falta||0)+(b.falta||0);
+      if(!motivo&&seg&&seg.dur<45*60+need)motivo='o semanal seguinte não foi precedido da compensação dos dois reduzidos ('+hm(need)+', art. 8.º/6-B)';
+    }
+    out.push({a,b,fora,motivo,ok:!motivo});
+  }
+  return out;
+}
 /* art. 8.º/6: em cada duas semanas seguidas (seg–dom) — pelo menos 2 descansos semanais, 1 deles regular (≥ 45h).
    Um descanso que passa de uma semana para a outra conta para o par em que cai. */
 function paresSemanais(){
   const out=[];if(!ROWS.length)return out;
-  const W=RESTS.filter(r=>r.weekly),SEM=10080;
+  const W=RESTS.filter(r=>r.weekly),SEM=10080,isentos=reduzidosSeguidos().filter(x=>x.ok);
   const seg=m=>{const d=new Date(L(m)*60000);d.setUTCHours(0,0,0,0);d.setUTCDate(d.getUTCDate()-((d.getUTCDay()+6)%7));return d.getTime()/60000};
   const k0=seg(ROWS[0].st)+SEM,kFim=seg(ULTREG||ROWS[ROWS.length-1].en);
   for(let a=k0;a+2*SEM<=kFim;a+=SEM){   // só pares de semanas já terminadas
@@ -1453,6 +1591,7 @@ function paresSemanais(){
     if(rs.some(r=>Math.min(L(r.ini),b)-Math.max(L(r.fim),a)>=7*1440))continue; // férias/paragem longa
     const reg=rs.filter(r=>r.dur>=45*60).length;
     if(rs.length>=2&&reg>=1)continue;
+    if(rs.length>=2&&isentos.some(x=>rs.includes(x.a)&&rs.includes(x.b)))continue; // 2 reduzidos seguidos permitidos (transporte internacional)
     const per=dPT(dISO(new Date(a*60000)))+' – '+dPT(dISO(new Date((b-1440)*60000)));
     out.push({ini:a,fim:b,n:rs.length,reg,per,
       txt:'Semanas '+per+': '+(rs.length===0?'nenhum descanso semanal':rs.length+' descanso'+(rs.length>1?'s':'')+' semana'+(rs.length>1?'is':'l')+(reg?'':' e nenhum regular (≥ 45h)'))+' — em duas semanas seguidas são precisos 2, pelo menos 1 regular'});
@@ -1501,9 +1640,8 @@ function buildAlerts(){
     if(r.status==='SEMANAL REDUZIDO'&&!r.compOk)add('GRAVE',r.iso,'dia','Semanal reduzido — '+r.comp,'Reg. 561/2006, art. 8.º/6');
   }
   for(const x of paresSemanais())add('GRAVE',dISO(new Date(x.ini*60000)),'semana',x.txt,'Reg. 561/2006, art. 8.º/6');
-  const wk=RESTS.filter(r=>r.weekly);
-  for(let k=1;k<wk.length;k++){const gap=wk[k].fim-wk[k-1].ini;
-    if(gap>144*60)add('MUITO_GRAVE',wk[k].iso,'dia','Novo descanso semanal iniciado '+hm(gap)+' após o fim do anterior (> 144h / 6×24h)','Reg. 561/2006, art. 8.º/6');}
+  for(const x of semanalTarde())add('MUITO_GRAVE',dISO(new Date(L(x.fim)*60000)),'dia',(x.aberto?'Sem descanso semanal: último turno acabou ':'Novo descanso semanal iniciado ')+hm(x.gap)+' após o fim do anterior (> 144h / 6×24h)','Reg. 561/2006, art. 8.º/6');
+  for(const x of reduzidosSeguidos())if(!x.ok)add('GRAVE',x.b.iso,'dia','Dois descansos semanais reduzidos seguidos — '+x.motivo,'Reg. 561/2006, art. 8.º/6');
   for(const c of condContinua())add('GRAVE',dISO(new Date(L(c.t)*60000)),'dia','Condução contínua '+hm(c.dur)+' sem pausa de 45 min','Reg. 561/2006, art. 7.º');
   for(const x of REINT)add('LEVE',dISO(new Date(L(x.t0)*60000)),'dia','Cartão retirado durante '+hm(x.t1-x.t0)+' registado como '+ACTN[x.a].toLowerCase()+' — tratado como descanso na análise (verifica a entrada manual)','Reg. 165/2014, art. 34.º');
   for(const x of infNovas())add(x.g,dISO(new Date(L(x.ini)*60000)),'dia',x.tit+' — '+x.det,x.lb);
@@ -2354,6 +2492,7 @@ function lei84(){
 
 /* ---- Descansos ---- */
 function descansos(){
+  if(!RESTS.length)return '<div class="empty">Ainda não há descansos entre turnos no período (é preciso pelo menos dois turnos).</div>';
   const last=RESTS[RESTS.length-1],min=RESTS.reduce((a,b)=>b.dur<a.dur?b:a,RESTS[0]);
   const fora=RESTS.filter(r=>r.excede24).length;
   const longas=RESTS.filter(r=>r.amp>13*60).length;
@@ -2365,7 +2504,7 @@ function descansos(){
     <td class="t">${clk(L(r.jan))}<div class="note">${dPT(dISO(new Date(L(r.jan)*60000)))}</div></td>
     <td class="t"><b>${hm(r.dentro)}</b>${r.frac?'<div class="note">+ '+hm(r.pausaMax)+' de pausa no turno</div>':''}</td>
     <td class="t">${hm(r.dur)}</td>
-    <td><span class="tag ${cls}">${r.status}</span>${r.frac?' <span class="tag info">FRACIONADO</span>':''}${r.fracDuvida?' <span class="tag warn">PAUSA POR CONFIRMAR</span>':''}${r.fechaBis?' <span class="tag info">FECHA BISSEMANAL</span>':''}</td>
+    <td><span class="tag ${cls}">${r.status}</span>${r.frac?' <span class="tag info">FRACIONADO</span>':''}${r.fracDuvida?' <span class="tag warn">PAUSA POR CONFIRMAR</span>':''}${r.trip?' <span class="tag info">TRIPULAÇÃO · 9h EM 30h</span>':''}${r.fer?' <span class="tag info">FERRY/COMBOIO</span>':''}${r.fechaBis?' <span class="tag info">FECHA BISSEMANAL</span>':''}</td>
     <td class="t">${r.red}</td><td><span class="tag ${r.max3==='OK'?'ok':'bad'}">${r.max3}</span></td>
     <td class="t">${r.falta?hm(r.falta):'—'}</td><td>${r.comp?`<span class="tag ${r.compOk?'ok':'warn'}">${r.comp}</span>`:'—'}</td></tr>`}).join('');
   return `<div class="kgrid">
@@ -2614,7 +2753,7 @@ function trabJanela(t0,t1){let m=0,rep=0;const fecha=()=>{if(rep>0&&rep<15)m+=re
     if(g.a===0)rep+=d;else{fecha();if(g.a===2||g.a===3)m+=d}}
   return m}
 const segSoma=(t0,t1,acts)=>{let m=0;for(const s of SEGS){if(s.t1<=t0)continue;if(s.t0>=t1)break;if(acts.includes(s.a))m+=Math.min(s.t1,t1)-Math.max(s.t0,t0)}return m};
-const NOITE_LEGAL=[0,300]; // 00:00–05:00 hora de Portugal continental (DL 237/2007, art. 6.º/5)
+const NOITE_LEGAL=[0,300]; // 00:00–05:00 hora de Portugal continental (DL 84/2026, que revogou o DL 237/2007; Diretiva 2002/15/CE, art. 7.º)
 // hora legal de Portugal: UTC no inverno, UTC+1 entre o último domingo de março e o último domingo de outubro (01:00 UTC)
 function ptOff(m){const y=new Date(m*60000).getUTCFullYear();
   const ult=mes=>{const d=new Date(Date.UTC(y,mes+1,0));d.setUTCDate(d.getUTCDate()-d.getUTCDay());return d.getTime()/60000+60};
@@ -2645,8 +2784,27 @@ function infNovas(){ // regras que só esta lista acrescenta
   for(const r of ROWS){if(r.est)continue;const t0=fimDescanso(r),t1=t0+1440;
     const trab=trabJanela(t0,t1);
     if(trab>600&&segNoturno(t0,t1)>0)out.push({k:'noite',g:'GRAVE',tit:'Mais de 10 horas de trabalho em 24 h com trabalho noturno',ini:t0,fim:t1,
-      det:'Horas de trabalho '+hm(trab)+' (10:00)',lb:'DL 237/2007, art. 6.º/5 · Diretiva 2002/15/CE, art. 7.º',
+      det:'Horas de trabalho '+hm(trab)+' (10:00)',lb:'DL 84/2026 (trabalho noturno) · Diretiva 2002/15/CE, art. 7.º',
       info:'Se houver trabalho (condução ou outros trabalhos) entre as 0h e as 5h (hora de Portugal), o trabalho não pode passar de 10 h nas 24 h a contar do fim do descanso. Interrupções de menos de 15 min contam como trabalho.'});}
+  // intervalos de descanso (DL 84/2026 · Diretiva 2002/15/CE, art. 5.º): nunca mais de 6 h seguidas de trabalho sem intervalo;
+  // 30 min com 6–9 h de trabalho no dia, 45 min com mais de 9 h; o intervalo pode ser dividido em períodos de ≥ 15 min
+  for(const x of intervalos())out.push({k:'interv',g:'LEVE',tit:'Intervalo de descanso insuficiente no tempo de trabalho',ini:x.quando??x.r.st,fim:null,
+    det:(x.maxSeg>360?hm(x.maxSeg)+' seguidas sem intervalo de 15 min (6:00)':'')+(x.maxSeg>360&&x.pausas<x.precisa?' · ':'')+(x.pausas<x.precisa?'intervalos '+hm(x.pausas)+' com '+hm(x.tTrab)+' de trabalho ('+hm(x.precisa)+')':''),
+    lb:'DL 84/2026 (intervalos de descanso) · Diretiva 2002/15/CE, art. 5.º',
+    info:'Tempo de trabalho = condução + outros trabalhos. Não se pode trabalhar mais de 6 h seguidas sem intervalo; com 6 a 9 h de trabalho no dia o intervalo total é de pelo menos 30 min, com mais de 9 h é de 45 min, em períodos de pelo menos 15 min. As pausas de condução do Reg. 561/2006 contam.'});
+  return out;
+}
+function intervalos(){
+  const out=[];
+  for(const r of ROWS){if(r.est)continue;
+    const P=[];for(const g of r.segs){const p=P[P.length-1];if(p&&p.a===0&&g.a===0&&p.t1===g.t0)p.t1=g.t1;else P.push({t0:g.t0,t1:g.t1,a:g.a})}
+    let seg6=0,maxSeg=0,tTrab=0,pausas=0,quando=null;
+    for(const g of P){const d=g.t1-g.t0;
+      if(g.a===2||g.a===3){tTrab+=d;seg6+=d;if(seg6>360&&quando==null)quando=g.t1-(seg6-360);maxSeg=Math.max(maxSeg,seg6)}
+      else if(g.a===0){if(d>=15){pausas+=d;seg6=0}else if(seg6>0)seg6+=d}}   // paragens < 15 min não interrompem
+    const precisa=tTrab>540?45:tTrab>360?30:0;
+    if(maxSeg>360||pausas<precisa)out.push({r,maxSeg,tTrab,pausas,precisa,quando});
+  }
   return out;
 }
 function infracoes(){
@@ -2675,14 +2833,14 @@ function infracoes(){
   for(const x of paresSemanais())add({k:'2sem',g:'GRAVE',tit:'Repousos semanais insuficientes em duas semanas consecutivas',ini:x.ini,fim:x.fim,dias:1,
     det:(x.n?x.n+' repouso'+(x.n>1?'s':'')+' semana'+(x.n>1?'is':'l'):'Nenhum repouso semanal')+(x.n&&!x.reg?', nenhum regular':'')+' (2, pelo menos 1 regular)',lb:'Reg. (CE) 561/2006, art. 8.º/6',
     info:'Em cada duas semanas seguidas (segunda a domingo) tem de haver pelo menos dois repousos semanais: dois regulares (≥ 45 h) ou um regular e um reduzido (≥ 24 h).'});
-  const wk=RESTS.filter(r=>r.weekly);
-  for(let k=1;k<wk.length;k++){const gap=wk[k].fim-wk[k-1].ini;
-    if(gap>144*60)add({k:'144',g:'MUITO_GRAVE',tit:'Repouso semanal iniciado tarde (mais de 6 períodos de 24 h)',ini:wk[k-1].ini,fim:wk[k].fim,det:'Intervalo '+hm(gap)+' (144:00)',lb:'Reg. (CE) 561/2006, art. 8.º/6',info:'O repouso semanal tem de começar o mais tardar 6 períodos de 24 h depois do fim do anterior.'});}
+  for(const x of semanalTarde())add({k:'144',g:'MUITO_GRAVE',tit:'Repouso semanal iniciado tarde (mais de 6 períodos de 24 h)',ini:x.ini,fim:x.fim,det:(x.aberto?'Ainda sem repouso semanal: ':'Intervalo ')+hm(x.gap)+' (144:00)',lb:'Reg. (CE) 561/2006, art. 8.º/6',info:'O repouso semanal tem de começar o mais tardar 6 períodos de 24 h depois do fim do anterior.'});
+  for(const x of reduzidosSeguidos())if(!x.ok)add({k:'2red',g:'GRAVE',tit:'Dois repousos semanais reduzidos seguidos',ini:x.a.fim,fim:x.b.ini,det:x.motivo,lb:'Reg. (CE) 561/2006, art. 8.º/6 e 8.º/6-B',
+    info:'Depois de um repouso semanal reduzido o seguinte tem de ser regular. Exceção (Reg. 2020/1054): no transporte internacional de mercadorias podem ser 2 reduzidos seguidos fora do país de estabelecimento, se em quaisquer 4 semanas houver 4 repousos semanais (2 regulares) e o semanal seguinte for precedido da compensação dos dois.'});
   if(DL){const d=Math.floor(Date.now()/86400000-DL/86400);
     if(d>28)add({k:'dl',g:'GRAVE',tit:'Descarga do cartão fora do prazo',ini:DL/60,fim:null,det:'Última descarga há '+d+' dias (28)',lb:'Reg. (UE) 165/2014, art. 33.º',info:'Os dados do cartão têm de ser descarregados pelo menos a cada 28 dias.'});}
   return L_.sort((a,b)=>b.ini-a.ini);
 }
-const INF_TIPOS={manual:'Entrada manual',pais:'Símbolo do país',noite:'Trabalho noturno',rep:'Repouso diário',cond:'Condução diária',ext:'Extensões a 10 h',cont:'Condução contínua',sem:'Condução semanal',bis:'Bissemanal',trab:'Trabalho semanal',m4:'Média 4 meses',red:'Reduzidos',comp:'Compensação','2sem':'Repouso semanal',144:'Semanal tarde',dl:'Descarga'};
+const INF_TIPOS={interv:'Intervalos (6 h)','2red':'2 reduzidos seguidos',manual:'Entrada manual',pais:'Símbolo do país',noite:'Trabalho noturno',rep:'Repouso diário',cond:'Condução diária',ext:'Extensões a 10 h',cont:'Condução contínua',sem:'Condução semanal',bis:'Bissemanal',trab:'Trabalho semanal',m4:'Média 4 meses',red:'Reduzidos',comp:'Compensação','2sem':'Repouso semanal',144:'Semanal tarde',dl:'Descarga'};
 let INF={per:'56',tipo:''};
 const infQuando=m=>dPT(dISO(new Date(L(m)*60000)))+' '+clk(L(m));
 const infDia=m=>dPT(dISO(new Date(L(m)*60000)));
@@ -2862,7 +3020,7 @@ function rjFolhas(R){
     seccao:'TABELA DIÁRIA — DESCANSO ENTRE TURNOS',
     cab:['Data','Fim do turno','Início seguinte','Jornada (amplitude)','Fim das 24h','Descanso dentro das 24h','Descanso total (h)','Status','Nota','Red. desde desc. semanal','Regra máx. 3','Horas em falta (45h)','Compensação (art. 8.º/6)','Fecha bissemanal','N.º da bissemanal','Condução acum. bissemanal','Trabalho acum. bissemanal'],
     tipos:['d','dt','dt','hA','dt','hD','h','e','s','n','e','h','e','n','n','h','h'],
-    linhas:D.map(({r,row})=>({v:[r.iso,r.fim,r.ini,r.amp,r.jan,r.dentro,r.dur,r.status+(r.frac?' (FRACIONADO)':''),notaDesc(r),r.weekly?0:r.red,r.max3==='OK'?'OK':'EXCEDIDO (máx. 3)',
+    linhas:D.map(({r,row})=>({v:[r.iso,r.fim,r.ini,r.amp,r.jan,r.dentro,r.dur,r.status+(r.frac?' (FRACIONADO)':'')+(r.trip?' (TRIPULAÇÃO)':'')+(r.fer?' (FERRY/COMBOIO)':''),notaDesc(r),r.weekly?0:r.red,r.max3==='OK'?'OK':'EXCEDIDO (máx. 3)',
       r.weekly?(r.falta||0):null,r.comp||(r.weekly?'—':''),r.fechaBis?1:0,row?(row.bi??0)+1:'',row?row.biC:null,row?row.biT:null]}))};
   // EXTRAS (folha nova, no mesmo estilo)
   const X=R.ext, tot=X.reduce((s,x)=>s+(parseFloat(String(x.valor).replace(',','.'))||0),0), por=X.filter(x=>x.pago!=='Sim').reduce((s,x)=>s+(parseFloat(String(x.valor).replace(',','.'))||0),0);
@@ -3404,7 +3562,7 @@ function bind(){
         ...BIPER.map(p=>[p.i+1,dPT(p.iniIso),dPT(p.fimIso),p.dias,p.span,hm(p.cond),hm(p.margem),hm(p.trab),hm(p.jorn),p.fecho?hm(p.fecho.dur):'EM CURSO',p.fecho?dPT(p.fecho.iso):'',p.cond>90*60?'> 90h':p.cond>=0.8*90*60?'≥ 80%':'OK'])];
       XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(bis),'BISSEMANAIS');
       const dsc=[['Data','Fim do turno','Início seguinte','Jornada (amplitude)','Fim das 24h','Descanso dentro das 24h','Descanso total','Status','Red.','Regra máx. 3','Falta (45h)','Compensação'],
-        ...RESTS.map(r=>[dPT(r.iso),clk(L(r.fim)),clk(L(r.ini)),hm(r.amp),clk(L(r.jan)),hm(r.dentro),hm(r.dur),r.status+(r.frac?' (FRACIONADO)':''),r.red,r.max3,r.falta?hm(r.falta):'',r.comp||''])];
+        ...RESTS.map(r=>[dPT(r.iso),clk(L(r.fim)),clk(L(r.ini)),hm(r.amp),clk(L(r.jan)),hm(r.dentro),hm(r.dur),r.status+(r.frac?' (FRACIONADO)':'')+(r.trip?' (TRIPULAÇÃO)':'')+(r.fer?' (FERRY/COMBOIO)':''),r.red,r.max3,r.falta?hm(r.falta):'',r.comp||''])];
       XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(dsc),'DESCANSOS');
       const sd=[['Data','Dia','Tipo','Trabalho','Normais','Extra 1.ª','Extra segs.','Descanso','Feriado','Noturnas','Fixos (€)','Extras (€)','Valor (€)'],
         ...salarioDias().map(d=>[dPT(d.iso),d.dia,d.tipo,hm(d.base),hm(d.normais),hm(d.e1),hm(d.eN),hm(d.desc),hm(d.fer),hm(d.not),
