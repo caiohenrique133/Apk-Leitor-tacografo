@@ -10,8 +10,9 @@ android {
         applicationId 'pt.caio.tacografo'
         minSdk 24
         targetSdk 34
-        versionCode((System.getenv('GITHUB_RUN_NUMBER') ?: '1') as int)
-        versionName '2.3.' + (System.getenv('GITHUB_RUN_NUMBER') ?: '0')
+        // minutos desde 1970: sobe sempre, seja qual for o fluxo (principal ou beta) que compila
+        versionCode((System.currentTimeMillis() / 60000L) as int)
+        versionName(System.getenv('VERSAO_NOME') ?: ('2.3.' + (System.getenv('GITHUB_RUN_NUMBER') ?: '0')))
     }
 
     // Chave fixa: assim cada APK nova instala por cima da anterior, sem perder os dados.
