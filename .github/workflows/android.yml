@@ -22,6 +22,14 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      # a app web vai dentro do APK (assets/www): arranca sem rede, logo na primeira vez
+      - name: Ficheiros da app para o APK (offline)
+        run: npm ci --prefix tools && node tools/build.mjs --android
+
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'

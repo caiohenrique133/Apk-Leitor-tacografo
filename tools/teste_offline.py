@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Teste offline do Controle de Tacógrafo (Playwright + Chromium).
 
-Uso: python3 tools/teste_offline.py <pasta a servir> [porta] [--atualizacao <pasta v2>]
+Uso: python3 tools/teste_offline.py <pasta a servir> [porta] [--atualizacao <pasta v2>] [--simular-cdn]
+     python3 tools/teste_offline.py --apk android/app/src/main/assets/www
+       (imita a app Android: SEM REDE desde o primeiro arranque; os pedidos a https://apk-leitor-tacografo.vercel.app/
+        são respondidos com os ficheiros de assets/www, como faz o SiteLocal.java)
 
 1. serve a pasta com http.server, abre a app com rede, cria um condutor e mete 20 dias de discos à mão;
 2. espera que o service worker instale e controle a página;
@@ -23,13 +26,19 @@ if SIMULA: args.remove('--simular-cdn')
 AQUI = os.path.dirname(os.path.abspath(__file__)); RAIZ_REPO = os.path.dirname(AQUI)
 if '--atualizacao' in args:
     i = args.index('--atualizacao'); upd = args[i + 1]; del args[i:i + 2]
+APK = '--apk' in args
+if APK: args.remove('--apk')
 PASTA = os.path.abspath(args[0]); PORTA = int(args[1]) if len(args) > 1 else 8765
-URL = f'http://127.0.0.1:{PORTA}/'
+URL = 'https://apk-leitor-tacografo.vercel.app/' if APK else f'http://127.0.0.1:{PORTA}/'
 
 # serve uma cópia (para o teste de atualização poder trocar os ficheiros)
 SERV = tempfile.mkdtemp(prefix='tacografo-serv-')
 shutil.copytree(PASTA, SERV, dirs_exist_ok=True)
+class SemServidor:
+    def terminate(self): pass
+    def wait(self): pass
 def servidor():
+    if APK: return SemServidor()
     s = subprocess.Popen([sys.executable, '-m', 'http.server', str(PORTA), '--bind', '127.0.0.1', '-d', SERV],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(0.8); return s
@@ -74,6 +83,27 @@ try:
             ctx.route('https://cdn.jsdelivr.net/**', cdn)
             ctx.route('https://fonts.googleapis.com/**', gcss)
             ctx.route('https://fonts.gstatic.com/**', gfont)
+        if APK:
+            # como o SiteLocal.servir(): só GET, só https://apk-leitor-tacografo.vercel.app, .apk e desconhecidos → rede (aqui: falha)
+            import mimetypes
+            MIME = {'.html': 'text/html', '.js': 'application/javascript', '.css': 'text/css', '.json': 'application/json',
+                    '.png': 'image/png', '.woff2': 'font/woff2', '.txt': 'text/plain'}
+            R['apk_servidos'] = []
+            def local(route):
+                rq = route.request
+                from urllib.parse import urlparse
+                pth = urlparse(rq.url).path.lstrip('/') or 'index.html'
+                if pth.endswith('/'): pth += 'index.html'
+                f = os.path.join(PASTA, pth)
+                if rq.method != 'GET' or '..' in pth or pth.endswith('.apk') or not os.path.isfile(f):
+                    return route.abort('internetdisconnected')
+                R['apk_servidos'].append(pth)
+                ext = os.path.splitext(f)[1]
+                h = {'Cache-Control': 'no-cache'}
+                if pth == 'sw.js': h['Service-Worker-Allowed'] = '/'
+                route.fulfill(status=200, headers=h, content_type=MIME.get(ext, 'application/octet-stream'), body=open(f, 'rb').read())
+            ctx.route('https://apk-leitor-tacografo.vercel.app/**', local)
+            ctx.set_offline(True)   # o telemóvel nunca teve rede
         pg = ctx.new_page()
         erros, rede_falhada = [], []
         pg.on('console', lambda m: erros.append('console.' + m.type + ': ' + m.text) if m.type == 'error' else None)

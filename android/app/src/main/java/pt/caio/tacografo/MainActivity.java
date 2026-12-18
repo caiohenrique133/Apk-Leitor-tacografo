@@ -28,7 +28,12 @@ import android.content.ClipData;
 import android.provider.DocumentsContract;
 import android.app.DownloadManager;
 import android.database.Cursor;
+import android.net.ConnectivityManager;
+import android.net.Network;
 import android.webkit.JavascriptInterface;
+import android.webkit.ServiceWorkerClient;
+import android.webkit.ServiceWorkerController;
+import android.webkit.WebResourceResponse;
 import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -52,8 +57,11 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * App Android do Controle de Tacógrafo.
- * Mostra a app publicada no Vercel e dá-lhe acesso nativo ao leitor de cartões USB
- * (window.AndroidUsb), que o Chrome bloqueia em páginas web.
+ * Mostra a app (no endereço de sempre, https://apk-leitor-tacografo.vercel.app/) e dá-lhe acesso nativo ao
+ * leitor de cartões USB (window.AndroidUsb), que o Chrome bloqueia em páginas web.
+ * Offline: os ficheiros da app vêm dentro do APK (assets/www) e são servidos localmente por {@link SiteLocal},
+ * por isso a app arranca sem rede, logo na primeira vez. Com rede, as versões novas do site são descarregadas
+ * em segundo plano e a página mostra «Nova versão».
  */
 public class MainActivity extends Activity {
 
@@ -70,10 +78,14 @@ public class MainActivity extends Activity {
     ValueCallback<Uri[]> fileCb;
     Uri camUri;
     String fotoSub = "";
+    SiteLocal site;
+    ConnectivityManager.NetworkCallback redeCb;
 
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        site = new SiteLocal(this);
+        site.iniciar();
         web = new WebView(this);
         setContentView(web);
         try {
@@ -99,7 +111,21 @@ public class MainActivity extends Activity {
             }
         });
 
+        // pedidos do service worker da página (instalação e cache) também vêm dos ficheiros locais
+        try {
+            ServiceWorkerController.getInstance().setServiceWorkerClient(new ServiceWorkerClient() {
+                @Override
+                public WebResourceResponse shouldInterceptRequest(WebResourceRequest r) {
+                    return site.servir(r.getMethod(), r.getUrl());
+                }
+            });
+        } catch (Exception e) { }
+
         web.setWebViewClient(new WebViewClient() {
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+                return site.servir(r.getMethod(), r.getUrl());
+            }
             @Override
             public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                 Uri u = r.getUrl();
@@ -153,6 +179,26 @@ public class MainActivity extends Activity {
 
         if (b != null) { web.restoreState(b); camUri = b.getParcelable("camUri"); }
         else web.loadUrl(URL);
+
+        // quando a rede aparece (e logo ao arrancar, se houver rede): procura versão nova do site
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            redeCb = new ConnectivityManager.NetworkCallback() {
+                @Override public void onAvailable(Network n) { procuraAtualizacao(true); }
+            };
+            cm.registerDefaultNetworkCallback(redeCb);
+        } catch (Exception e) { redeCb = null; }
+    }
+
+    /* descarrega a versão nova do site em segundo plano; depois a página mostra «Nova versão» */
+    void procuraAtualizacao(final boolean forcar) {
+        new Thread(() -> {
+            boolean nova = false;
+            try { nova = site.atualizar(forcar); } catch (Throwable t) { }
+            if (nova) runOnUiThread(() -> {
+                if (web != null) web.evaluateJavascript("window.verificaAtualizacao&&window.verificaAtualizacao()", null);
+            });
+        }, "atualiza-site").start();
     }
 
     @Override
@@ -336,6 +382,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         try { unregisterReceiver(usbLigacoes); } catch (Exception e) { }
+        try { if (redeCb != null) ((ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE)).unregisterNetworkCallback(redeCb); } catch (Exception e) { }
         super.onDestroy();
     }
 
@@ -347,6 +394,7 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         avisaCamara(); // ao voltar das definições do Android, a página fica a saber se a câmara foi autorizada
+        if (site != null) procuraAtualizacao(false); // no máximo de 30 em 30 min
     }
 
     @android.annotation.SuppressLint({"MissingSuperCall", "GestureBackNavigation"})
@@ -569,6 +617,14 @@ public class MainActivity extends Activity {
                 }
             });
         }
+
+        /* De onde vêm os ficheiros da app: "apk|cache|data", "atualizado|cache|data" ou "rede". */
+        @JavascriptInterface
+        public String versaoLocal() { return site == null ? "rede" : site.descricao(); }
+
+        /* Procurar já uma versão nova do site (botão na página, se existir). */
+        @JavascriptInterface
+        public void procurarAtualizacao() { procuraAtualizacao(true); }
 
         /* Permissão da câmara pedida a partir da página. */
         @JavascriptInterface
