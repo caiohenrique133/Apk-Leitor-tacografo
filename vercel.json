@@ -65,5 +65,10 @@
         }
       ]
     }
-  ]
+  ],
+  "git": {
+    "deploymentEnabled": {
+      "beta": false
+    }
+  }
 }
