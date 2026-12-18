@@ -360,6 +360,99 @@ tr.aus-out td:first-child{box-shadow:inset 4px 0 0 var(--faint)}
   .kpi,.card,.nav-item{transition:border-color .2s,background-color .15s}
 }
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+/* ===================================================================
+   Design v5.2 — legibilidade na cabine, contraste WCAG AA e alvos de toque.
+   Só CSS: sobrepõe valores acima, sem mexer em lógica nem em nomes.
+   Para reverter, apagar este bloco inteiro.
+   =================================================================== */
+:root{
+  /* texto de estado com contraste ≥4,5:1 sobre branco e sobre o fundo da etiqueta */
+  --ok:#14794F; --warn:#8A5A00; --bad:#B42318; --info:#2B5F8E;
+  --dim:#565E68; --faint:#6B737C;
+  --line:#D6D3CA;                 /* contornos de cartões mais visíveis ao sol */
+  --campo:#858C95;                /* contorno de campos e botões (≥3:1) */
+  --laranja:#B54708;              /* "muito grave" (antes #e8742c, 2,9:1) */
+  --foco:#1c2126;
+  --toque:44px;                   /* alvo de toque mínimo (WCAG 2.5.5 / Android 48dp ≈ 44–48 px) */
+}
+html[data-theme="dark"]{
+  --bad:#EF6B6B; --faint:#A0A7B0; --line:#3A4048; --campo:#727A84; --laranja:#F0883E; --foco:#FFB400;
+}
+/* foco bem visível (teclado, leitor de ecrã, comando) */
+input:focus,select:focus,textarea:focus{border-color:var(--foco);box-shadow:0 0 0 3px rgba(255,180,0,.55)}
+button:focus-visible,select:focus-visible,input:focus-visible,a:focus-visible,summary:focus-visible,label.filebtn:focus-within{outline:3px solid var(--foco);outline-offset:2px;box-shadow:0 0 0 6px rgba(255,180,0,.55)}
+/* campos e botões secundários com contorno que se vê */
+input:not([type=checkbox]):not([type=radio]),select,textarea{border-color:var(--campo)}
+.btn{border-color:var(--campo)}
+.chip-f{border-color:var(--campo)}
+/* "muito grave" legível */
+.inf.MUITO_GRAVE{border-left-color:var(--laranja)}
+.inf.MUITO_GRAVE .inf-g,.inf.MUITO_GRAVE .inf-ic,.alert.MUITO_GRAVE .g{color:var(--laranja)}
+.alert.MUITO_GRAVE{border-left-color:var(--laranja)}
+/* números grandes a amarelo puro não se leem em fundo claro: o aviso usa o castanho-âmbar */
+.kpi.warn b{color:var(--warn)}
+/* etiquetas um pouco maiores */
+.tag{font-size:12px;padding:3px 8px}
+/* toques: sem atraso de duplo toque, sem flash azul */
+button,select,label,summary,.chip-f,.nav-item{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+/* tabelas que deslizam para o lado: sombra na margem indica que há mais colunas */
+.tw{background:
+  linear-gradient(90deg,var(--panel) 30%,transparent) left/28px 100% no-repeat local,
+  linear-gradient(270deg,var(--panel) 30%,transparent) right/28px 100% no-repeat local,
+  radial-gradient(farthest-side at 0 50%,rgba(0,0,0,.22),transparent) left/12px 100% no-repeat scroll,
+  radial-gradient(farthest-side at 100% 50%,rgba(0,0,0,.22),transparent) right/12px 100% no-repeat scroll,
+  var(--panel)}
+html[data-theme="dark"] .tw{background:
+  linear-gradient(90deg,var(--panel) 30%,transparent) left/28px 100% no-repeat local,
+  linear-gradient(270deg,var(--panel) 30%,transparent) right/28px 100% no-repeat local,
+  radial-gradient(farthest-side at 0 50%,rgba(0,0,0,.6),transparent) left/12px 100% no-repeat scroll,
+  radial-gradient(farthest-side at 100% 50%,rgba(0,0,0,.6),transparent) right/12px 100% no-repeat scroll,
+  var(--panel)}
+.tw table{background:transparent}
+th{background:var(--panel)}
+
+/* ---- telemóvel / tablet ---- */
+@media(max-width:980px){
+  body{font-size:15px}
+  /* alvos de toque ≥44 px e texto dos campos a 16 px (evita o zoom automático no iPhone) */
+  .btn,.filebtn,.chip-f,.cam-ok{min-height:var(--toque);min-width:var(--toque);justify-content:center;padding:10px 14px;font-size:15px}
+  input:not([type=checkbox]):not([type=radio]):not([type=range]),select{min-height:var(--toque);font-size:16px;padding:9px 11px}
+  input.mini{min-height:40px;width:88px}
+  td .chk,input[type=checkbox],input[type=radio]{width:22px;height:22px;accent-color:var(--amber)}
+  summary{min-height:var(--toque);display:flex;align-items:center;gap:6px}
+  .gaveta-x{width:var(--toque);height:var(--toque)}
+  .nav-item{min-height:48px;font-size:16px}
+  /* rótulo por cima do campo, campo a toda a largura: formulários alinhados */
+  .row>label.note:has(>input:not([type=checkbox]):not([type=radio])),
+  .row>label.note:has(>select),
+  .card>label.note:has(>input:not([type=checkbox]):not([type=radio])),
+  .card>label.note:has(>select){display:flex;flex-direction:column;align-items:stretch;gap:5px;flex:1 1 150px;font-size:14px;color:var(--dim)}
+  .row>label.note:has(>input[type=checkbox]),.card>label.note:has(>input[type=checkbox]){display:inline-flex;align-items:center;gap:8px;min-height:var(--toque);font-size:15px;color:var(--ink)}
+  /* textos pequenos sobem um ponto para se lerem com o telemóvel no suporte */
+  .kpi span{font-size:12px;letter-spacing:.06em}
+  .kpi small,.note,.prox-dados span,.legend,.inf-k,.alert .lb{font-size:13px}
+  th{font-size:12px}
+  .hsub{font-size:13px}
+  footer{font-size:12.5px}
+  /* cabeçalho: botão de tema no canto, sem tapar conteúdo; filtros e Ficheiros numa só linha */
+  .top-esq{padding-right:54px}
+  #cl-theme-toggle{position:absolute;top:16px;right:12px;bottom:auto;width:var(--toque);height:var(--toque);box-shadow:none}
+  .top-ctrl{width:100%}
+  .hfiltro{flex:1 1 100%;min-width:0;flex-wrap:nowrap}
+  .hfiltro select{flex:1 1 0;min-width:0;max-width:none}
+  .row>label.note>input.mini{width:100%}
+  /* painel "posso voltar a trabalhar": número ainda maior e mais contraste */
+  .prox{border-width:3px}
+  .prox-h{font-size:44px}
+  .prox-lbl{font-size:13px;color:var(--ink)}
+  .prox-dados b{font-size:16px}
+}
+@media(max-width:420px){
+  .kpi span{font-size:11.5px;letter-spacing:.05em}
+  .prox-h{font-size:40px}
+}
+@media print{#cl-theme-toggle{display:none!important}.tw{background:#fff!important}}
 </style>
 </head>
 <body>
