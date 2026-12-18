@@ -13,8 +13,8 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Tacógrafo">
 <meta name="format-detection" content="telephone=no">
-<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<!-- fontes locais (fonts/): a app não depende de servidores externos e abre igual sem rede -->
+<link rel="stylesheet" href="fonts/fonts.css">
 <script>
 /* modo claro/escuro — claro por defeito */
 (function(){var K='tacografo-theme',t;try{t=new URLSearchParams(location.search).get('theme')||localStorage.getItem(K)}catch(e){}
@@ -88,6 +88,10 @@ h2::after{content:"";flex:1;height:1px;background:var(--line)}
 .boas-c .btn.lig{background:transparent;color:#e8e6e1;border-color:#3a424c}
 .ios-dica{position:fixed;left:10px;right:10px;bottom:max(10px,env(safe-area-inset-bottom));z-index:10070;display:flex;gap:10px;align-items:center;background:#1f252c;color:#e8e6e1;border:1px solid #3a424c;border-radius:12px;padding:11px 12px;font-size:14px;box-shadow:0 6px 24px rgba(0,0,0,.35)}
 .ios-dica b{color:var(--amber)}
+.nova-versao{position:fixed;left:10px;right:10px;bottom:max(10px,env(safe-area-inset-bottom));z-index:10080;display:flex;gap:10px;align-items:center;background:#1f252c;color:#e8e6e1;border:1px solid #3a424c;border-radius:12px;padding:11px 12px;font-size:14px;box-shadow:0 6px 24px rgba(0,0,0,.35)}
+.nova-versao b{color:var(--amber)}
+.nova-versao .btn{flex:none}
+.rede-off{color:var(--warn)!important}
 .ios-dica button{flex:none;width:34px;height:34px;border-radius:50%;background:transparent;color:#e8e6e1;border:1px solid #3a424c}
 .gaveta-fundo{position:fixed;inset:0;z-index:10020;background:rgba(10,12,15,.5);opacity:0;pointer-events:none;transition:opacity .2s}
 .gaveta-fundo.on{opacity:1;pointer-events:auto}
@@ -374,7 +378,7 @@ tr.aus-out td:first-child{box-shadow:inset 4px 0 0 var(--faint)}
   <button class="conta-btn" id="contaBtn" aria-haspopup="dialog"><span class="conta-av" id="contaAv">?</span><span class="conta-nm" id="contaNm">Conta</span><span aria-hidden="true">▾</span></button>
   <div class="roadline"></div>
   <nav id="tabs" aria-label="Páginas"></nav>
-  <div class="side-foot"><div class="estado" id="estado">v5.1 · dados neste aparelho</div></div>
+  <div class="side-foot"><div class="estado" id="estado">v5.2 · dados neste aparelho</div><div class="estado rede-off" id="redeEstado" hidden>sem rede · tudo funciona offline</div></div>
 </aside>
 <div class="col">
 <header class="top">
@@ -440,7 +444,8 @@ if(!S.perfil)S.perfil={nome:'',ap:'',cartao:'',empresa:'',matricula:'',base:'',c
 if(!S.nuvem)S.nuvem={url:'',key:'',token:'',refresh:'',uid:'',email:'',ultima:0,auto:true,fich:true};
 if(!S.contrato)S.contrato={};
 if(!S.dest)S.dest=[];
-const save=()=>{if(!PF.ativo)return;try{S.carim=Date.now();localStorage.setItem(LS,JSON.stringify(S))}catch(e){}};
+let NV_SYNC=false; // true enquanto a sincronização grava: essas gravações não são alterações novas
+const save=()=>{if(!PF.ativo)return;try{S.carim=Date.now();if(!NV_SYNC&&S.nuvem&&S.nuvem.token)S.nuvem.pend=1;localStorage.setItem(LS,JSON.stringify(S))}catch(e){}};
 
 /* ============ UTIL ============ */
 const $=s=>document.querySelector(s);
@@ -1047,6 +1052,8 @@ async function nvSincroniza(){
   if(NV.ocupado)return;
   if(!nvLig()){nvEstado('Entra na conta para sincronizar.','bad');return}
   NV.ocupado=true;render();
+  // fila: limpa a marca agora; o que for alterado durante a sincronização volta a marcá-la (save)
+  S.nuvem.pend=0;
   try{
     nvEstado('A sincronizar…');
     const r=await sb('/rest/v1/dados?select=*&user_id=eq.'+encodeURIComponent(S.nuvem.uid),{method:'GET'});
@@ -1062,11 +1069,16 @@ async function nvSincroniza(){
     if(!w.ok){const t=await w.text();throw new Error('Não consegui gravar na nuvem: '+t.slice(0,120))}
     let nf=0;
     if(S.nuvem.fich)nf=await nvFicheiros();
-    S.nuvem.ultima=Date.now();save();
+    S.nuvem.ultima=Date.now();NV_SYNC=true;try{save()}finally{NV_SYNC=false}
     nvEstado('Sincronizado às '+new Date().toLocaleTimeString('pt-PT').slice(0,5)+(nf?' · '+nf+' ficheiro(s) trazidos da nuvem':''),'ok');
     NV.ocupado=false;rebuild();
   }catch(e){
-    NV.ocupado=false;nvEstado('Falhou: '+(e.message||e),'bad');render();
+    NV.ocupado=false;
+    // sem rede: as alterações ficam em fila (S.nuvem.pend) e a sincronização corre sozinha quando a rede voltar
+    if(!navigator.onLine||e instanceof TypeError){S.nuvem.pend=1;NV_SYNC=true;try{save()}finally{NV_SYNC=false}
+      nvEstado('Sem rede: as alterações ficam em fila e são enviadas quando a rede voltar.','')}
+    else nvEstado('Falhou: '+(e.message||e),'bad');
+    render();
   }
 }
 /* ---- ficheiros do cartão (.ddd) no armazenamento da conta ---- */
@@ -1924,13 +1936,13 @@ function conta(){
   <div class="card">
     <div class="row" style="margin:0"><span class="sem ${nvLig()?'g':nvOk()?'y':''}"></span>
       <b>${nvLig()?'Ligado como '+esc(N.email||'(sem email)'):nvOk()?'Configurado — falta entrar':'Sincronização não configurada'}</b></div>
-    ${nvLig()?`<p class="note" style="margin-top:8px">Última sincronização: ${ult}</p>
+    ${nvLig()?`<p class="note" style="margin-top:8px">Última sincronização: ${ult}${N.pend?' · <b>alterações em fila</b> (são enviadas quando houver rede)':''}</p>
       <div class="row">
         <button class="btn amber" id="nvSync" ${NV.ocupado?'disabled':''}>${NV.ocupado?'A sincronizar…':'↻ Sincronizar agora'}</button>
         <button class="btn" id="nvOut">Terminar sessão</button>
       </div>
       <div class="row">
-        <label class="note"><input type="checkbox" id="nvAuto" ${N.auto?'checked':''}> Sincronizar ao abrir</label>
+        <label class="note"><input type="checkbox" id="nvAuto" ${N.auto?'checked':''}> Sincronizar ao abrir e quando a rede voltar</label>
         <label class="note"><input type="checkbox" id="nvFich" ${N.fich?'checked':''}> Incluir os ficheiros do cartão</label>
       </div>`
     :nvOk()?`<div class="row"><input id="nvEmail" placeholder="email" value="${esc(N.email||'')}"><input id="nvPass" type="password" placeholder="palavra-passe"></div>
@@ -2517,7 +2529,7 @@ const xFiltra=X=>{const P=periodo();return X.filter(x=>(!P||(x.iso>=P[0]&&x.iso<
 async function extrasExcel(btn){
   const V=xFiltra(extraRows());if(!V.length){alert('Não há dias extra com estes filtros.');return}
   btn.disabled=true;
-  try{await carregaXLSX()}catch(e){btn.disabled=false;alert('Sem ligação para carregar a biblioteca Excel. Tenta outra vez com internet.');return}
+  try{await carregaXLSX()}catch(e){btn.disabled=false;alert('Não consegui carregar a biblioteca Excel. Fecha e volta a abrir a app.');return}
   try{
     const tot=V.reduce((s,x)=>s+xValor(x),0),por=V.filter(x=>x.pago!=='Sim').reduce((s,x)=>s+xValor(x),0);
     const fPag=XPAG==='sim'?'só pagos':XPAG==='nao'?'só não pagos':'pagos e não pagos';
@@ -2917,10 +2929,12 @@ function relJornada(){
   return ctl+(larga||RJ_ABA==='todas'?'<style>@page{size:A4 landscape;margin:8mm}</style>':'')+corpo;
 }
 
-/* ---- Excel com formatação (xlsx-js-style: mesma API do SheetJS, com cores e bordas) ---- */
+/* ---- Excel com formatação (xlsx-js-style: mesma API do SheetJS, com cores e bordas) ----
+   A biblioteca vem com a app (vendor/xlsx.bundle.js, xlsx-js-style 1.2.0) e fica na cache do service worker:
+   a exportação Excel funciona sem rede. */
 async function carregaXLSX(){
   if(window.XLSX&&XLSX.__estilos)return;
-  await new Promise((ok,ko)=>{const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js';s.onload=ok;s.onerror=ko;document.head.appendChild(s)});
+  await new Promise((ok,ko)=>{const s=document.createElement('script');s.src='vendor/xlsx.bundle.js';s.onload=ok;s.onerror=ko;document.head.appendChild(s)});
   XLSX.__estilos=true;
 }
 const XC={AZ:'1F4E79',CL:'DDEBF7',BD:'B7C9E0',ROXO:'CCCCFF'};
@@ -2992,7 +3006,7 @@ function folhaDados(F){
 }
 function folhaJornada(R){const F=rjFolhas(R);return xFolhaPadrao(F.jornada,R,[2,14,14,7,13,14,13,14,11,15,14,13,13])}
 async function exportaRelJornada(){
-  let r;try{r=await relJornadaBlob(RJ_MES)}catch(e){alert('Sem ligação para carregar a biblioteca Excel. Usa Imprimir / PDF, que funciona offline.');return}
+  let r;try{r=await relJornadaBlob(RJ_MES)}catch(e){alert('Não consegui preparar o Excel. Usa Imprimir / PDF.');return}
   if(r)download(r.nome,r.blob);
 }
 async function relJornadaBlob(mes){
@@ -3032,6 +3046,7 @@ async function emailAnexo(tipo,mes){
 }
 function emailAtualizar(){
   const url=APK_URL;
+  if(!navigator.onLine){alert('Para descarregar a versão nova da app é preciso internet. Tenta outra vez quando houver rede.');return}
   if(!confirm('Esta versão da app ainda não consegue pôr o ficheiro em anexo.\n\nQueres descarregar a versão nova da app? Instala-a por cima da atual — os dados ficam.'))return;
   if(!AND){location.href=url;return}
   // as versões antigas da app não descarregam ficheiros: o endereço abre-se no Chrome
@@ -3415,7 +3430,7 @@ function bind(){
           Math.round(m.fixos*100)/100,Math.round(m.extraMan*100)/100,Math.round(m.valor*100)/100])];
       XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(sm),'SALARIO MES');
       download('Tacografo_export.xlsx',new Blob([XLSX.write(wb,{bookType:'xlsx',type:'array'})],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
-    }catch(e){alert('Sem ligação para carregar a biblioteca Excel. Usa o CSV, que funciona offline.')}
+    }catch(e){alert('Não consegui preparar o Excel ('+(e&&e.message||e)+'). Usa o CSV.')}
   };
 }
 
@@ -3538,8 +3553,42 @@ if(IOS&&!STANDALONE&&!AND){let v=null;try{v=localStorage.getItem('tacografo-ios-
     d.querySelector('button').onclick=()=>{d.remove();try{localStorage.setItem('tacografo-ios-dica','1')}catch(e){}};
     document.body.appendChild(d)}}
 nav();render();
-/* PWA */
-if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+/* ============ OFFLINE: service worker, aviso de nova versão, estado da rede e fila da nuvem ============ */
+/* O sw.js guarda todos os ficheiros da app (HTML, fontes, biblioteca Excel, ícones) e serve-os da cache:
+   a app abre e funciona sem rede. Quando há uma versão nova, ela descarrega-se em segundo plano e aparece
+   o aviso «Nova versão» — a troca só acontece quando o condutor toca em Atualizar. */
+let SW_REG=null,SW_TROCA=false,SW_VERIF=0;
+function swAviso(){
+  if($('#novaVersao'))return;
+  const d=document.createElement('div');d.id='novaVersao';d.className='nova-versao noprint';d.setAttribute('role','status');
+  d.innerHTML='<span style="flex:1"><b>Nova versão</b> da app pronta. Os dados ficam.</span><button class="btn amber" id="nvAtualizar">Atualizar</button><button class="btn" id="nvDepois" aria-label="Mais tarde">✕</button>';
+  document.body.appendChild(d);
+  $('#nvAtualizar').onclick=()=>{const w=SW_REG&&SW_REG.waiting;SW_TROCA=true;if(w)w.postMessage({tipo:'ativar'});else location.reload()};
+  $('#nvDepois').onclick=()=>d.remove();
+}
+function swVerifica(forcar){ // procura versão nova (no máximo de 30 em 30 min, salvo se forçado)
+  if(!SW_REG||!navigator.onLine)return;
+  if(!forcar&&Date.now()-SW_VERIF<30*60000)return;
+  SW_VERIF=Date.now();SW_REG.update().catch(()=>{});
+}
+window.verificaAtualizacao=()=>swVerifica(true); // chamada pela app Android quando descarrega ficheiros novos
+if('serviceWorker'in navigator){
+  navigator.serviceWorker.addEventListener('controllerchange',()=>{if(SW_TROCA){SW_TROCA=false;location.reload()}});
+  navigator.serviceWorker.register('sw.js').then(reg=>{
+    SW_REG=reg;SW_VERIF=Date.now(); // o browser já verifica ao registar
+    const vigia=w=>{if(!w)return;w.addEventListener('statechange',()=>{if(w.state==='installed'&&navigator.serviceWorker.controller)swAviso()})};
+    if(reg.waiting&&navigator.serviceWorker.controller)swAviso();
+    vigia(reg.installing);
+    reg.addEventListener('updatefound',()=>vigia(reg.installing));
+  }).catch(()=>{});
+}
+function redeEstado(){const el=$('#redeEstado');if(el)el.hidden=navigator.onLine}
+/* fila da nuvem: as alterações feitas sem rede ficam marcadas (S.nuvem.pend) e vão quando a rede voltar */
+function nvFila(){if(nvLig()&&S.nuvem.auto&&S.nuvem.pend&&navigator.onLine&&!NV.ocupado)nvSincroniza().catch(()=>{})}
+window.addEventListener('online',()=>{redeEstado();swVerifica(true);setTimeout(nvFila,1500)});
+window.addEventListener('offline',redeEstado);
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){redeEstado();swVerifica(false);nvFila()}});
+redeEstado();
 /* Guardar/repor ficheiros do cartão entre sessões via IndexedDB */
 const IDB={
   _db:null,
