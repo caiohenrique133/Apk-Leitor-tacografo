@@ -5,7 +5,7 @@
      mostra «Nova versão». A troca só acontece quando o condutor toca em Atualizar (mensagem 'ativar').
    O tools/build.mjs acrescenta ao nome da cache um resumo (hash) de todos os ficheiros: qualquer
    alteração publicada muda este ficheiro e chega aos telemóveis, mesmo que se esqueça de subir a versão. */
-const CACHE = 'tacografo-v5.2';
+const CACHE = 'tacografo-v5.3';
 const ASSETS = [
   './', './index.html', './manifest.json',
   './icons/icon-192.png', './icons/icon-512.png', './icons/maskable-512.png', './icons/apple-touch-icon.png', './icons/favicon-32.png',
