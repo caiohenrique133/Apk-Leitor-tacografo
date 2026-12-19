@@ -10,3 +10,11 @@ Regra: um agente com média abaixo de 5 em 3 execuções seguidas é eliminado e
 
 | Data | Agente | Nota | Motivo |
 |------|--------|------|--------|
+| 2026-12-19 | Técnico (cartões G2) | 7 | Os .ddd com blocos G2 passam a ser aceites e o leitor deteta cartões G2. 7 testes automáticos, incluindo um de regressão G1; o Fiscalizador confirmou-os. Avanço limitado: os FIDs e tamanhos G2 ficaram por confirmar porque o EUR-Lex estava inacessível. Disse-o com honestidade. |
+| 2026-12-19 | Jurídico | 8 | Ecrã de Política de Privacidade, Termos e Licenças (licenças verificadas) e aviso "não é documento oficial" no Dossier e nas impressões. As afirmações foram conferidas com o código e estão certas, exceto uma pequena imprecisão (fotos copiadas no Android). Testado no Playwright. Custo baixo. |
+
+## Médias
+| Agente | Execuções | Média |
+|---|---|---|
+| Técnico | 1 | 7,0 |
+| Jurídico | 1 | 8,0 |
