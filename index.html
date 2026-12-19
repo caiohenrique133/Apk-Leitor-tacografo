@@ -196,6 +196,9 @@ tr.sub td{color:var(--dim)}
 .alert.LEVE .g{color:var(--info)}.alert.GRAVE .g{color:var(--warn)}.alert.MUITO_GRAVE .g{color:#e8742c}.alert.MAXIMA .g{color:var(--bad)}
 .alert .lb{font-size:11px;color:var(--dim)}
 .empty{padding:40px 20px;text-align:center;color:var(--dim);border:1px dashed var(--line);border-radius:var(--r);background:var(--panel)}
+.aviso-oficial{border:1px solid var(--line);border-left:4px solid var(--amber);border-radius:var(--r);padding:10px 14px;margin:0 0 12px;font-size:12px;line-height:1.5;color:var(--dim)}
+.aviso-oficial b{color:var(--ink)}
+footer a{color:inherit}
 footer{margin:10px 26px 30px;font-size:11px;color:var(--dim);line-height:1.6;max-width:1280px}
 input.mini{width:76px;padding:4px 6px;font-family:var(--mono);text-align:right}
 input.obs{width:200px}
@@ -355,6 +358,8 @@ tr.aus-out td:first-child{box-shadow:inset 4px 0 0 var(--faint)}
   th{background:#eee;color:#333}
   section{display:none}section.print{display:block!important}
   .tag,.strip{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .aviso-oficial{display:block!important;border:1px solid #000;border-left:4px solid #000;color:#000;background:#fff;break-inside:avoid}
+  .aviso-oficial b{color:#000}
 }
 @media(prefers-reduced-motion:no-preference){
   .kpi,.card,.nav-item{transition:border-color .2s,background-color .15s}
@@ -398,6 +403,7 @@ tr.aus-out td:first-child{box-shadow:inset 4px 0 0 var(--faint)}
 <main id="main"></main>
 <footer>
   <span>Ferramenta pessoal de apoio · não substitui os registos oficiais do tacógrafo.</span>
+  <span class="noprint"> · <a href="#" id="lgLink" onclick="abreLegal();return false">Privacidade, termos e licenças</a></span>
 </footer>
 </div>
 </div>
@@ -1583,7 +1589,7 @@ function nav(){
   $('#tabs').innerHTML=TABS.map(t=>`<button data-t="${t[0]}" class="nav-item ${TAB===t[0]?'on':''}" ${TAB===t[0]?'aria-current="page"':''}>${ico(t[0])}<span>${t[1]}</span></button>`).join('');
   $('#tabs').querySelectorAll('button').forEach(b=>b.onclick=()=>{TAB=b.dataset.t;gavetaFecha(true);render();scrollTo(0,0)});
   const tt=TABS.find(t=>t[0]===TAB);
-  $('#pgTitle').textContent=TAB==='ferias'?'Férias, licenças e baixas':tt?tt[1]:TAB==='reljornada'?'Relatório de jornada':'';
+  $('#pgTitle').textContent=TAB==='ferias'?'Férias, licenças e baixas':tt?tt[1]:TAB==='reljornada'?'Relatório de jornada':TAB==='legal'?'Privacidade e termos':'';
 }
 function strip(segs,st,en){
   const day0=Math.floor(L(st)/1440)*1440;let html='<div class="strip" title="00:00 → 24:00">',pos=0;
@@ -1622,8 +1628,8 @@ function render(){
   const P=S.perfil||{};
   if(IDENT)$('#hDriver').textContent=IDENT.nome+' '+IDENT.ap+' · cartão '+IDENT.card+(DL?' · descarga '+dPT(dISO(new Date(DL*1000))):'');
   else if(P.nome||P.cartao)$('#hDriver').textContent=[P.nome,P.ap].filter(Boolean).join(' ')+(P.cartao?' · cartão '+P.cartao:'')+(P.empresa?' · '+P.empresa:'');
-  if(!ROWS.length&&!['manual','leitor','conta','ferias'].includes(TAB)){M.innerHTML=empty();return}
-  const V={painel,registos,leitor,manual,jornada,lei84,descansos,destinos,extras,alertas,fisc,exportar,conta,ferias,reljornada:relJornada};
+  if(!ROWS.length&&!['manual','leitor','conta','ferias','legal'].includes(TAB)){M.innerHTML=empty();return}
+  const V={painel,registos,leitor,manual,jornada,lei84,descansos,destinos,extras,alertas,fisc,exportar,conta,ferias,legal,reljornada:relJornada};
   // com filtro: a aba vê só os registos do período (os originais são repostos logo a seguir)
   const PER=FILTRO_TABS.includes(TAB)?periodo():null;
   const O={R:ROWS,W:WEEKS,D:RESTS};let html;
@@ -1632,8 +1638,17 @@ function render(){
     if(PER){ROWS=ROWS.filter(r=>r.iso>=PER[0]&&r.iso<=PER[1]);WEEKS=WEEKS.filter(w=>w.kEnd>=PER[0]&&w.k<=PER[1]);RESTS=RESTS.filter(r=>r.iso>=PER[0]&&r.iso<=PER[1])}
     html=PER&&!ROWS.length&&TAB!=='manual'?`<div class="empty">Sem registos em ${esc(PER[2])}.</div>`:V[TAB]();
   }finally{ROWS=O.R;WEEKS=O.W;RESTS=O.D}
-  M.innerHTML=`<section class="on ${TAB==='fisc'||TAB==='reljornada'?'print':''}" id="sec">${html}</section>`;
+  const imp=TAB==='fisc'||TAB==='reljornada';
+  M.innerHTML=`<section class="on ${imp?'print':''}" id="sec">${imp?avisoNaoOficial():''}${html}</section>`;
   bind();
+}
+
+/* ---- aviso nas impressões / PDF: o dossier é feito pela app e não é um documento oficial ---- */
+function avisoNaoOficial(){
+  const man=ROWS.some(r=>r.man);
+  return `<div class="aviso-oficial" role="note"><b>Documento de apoio pessoal — não é um documento oficial.</b>
+  Gerado pela app Controle de Tacógrafo em ${new Date().toLocaleString('pt-PT').replace(',','')}, a partir dos ficheiros do cartão e das notas do utilizador.
+  Não substitui os registos do tacógrafo, as impressões do tacógrafo, o cartão de condutor nem as folhas de registo, e os cálculos podem conter erros.${man?' Inclui dias inseridos à mão pelo utilizador, que não vêm do cartão.':''}</div>`;
 }
 
 /* ---- Painel ---- */
@@ -1944,6 +1959,94 @@ function conta(){
     <div class="row"><label class="note" style="flex:1">Endereço do projeto<input id="nvUrl" value="${esc(N.url||'')}" placeholder="https://xxxx.supabase.co"></label></div>
     <div class="row"><label class="note" style="flex:1">Chave pública (anon)<input id="nvKey" value="${esc(N.key||'')}" placeholder="eyJhbGciOi..."></label></div>
     <div class="row"><button class="btn" id="nvSalvarCfg">Guardar ligação</button>${nvOk()?`<button class="btn danger" id="nvLimpaCfg">Remover ligação</button>`:''}</div>
+    <p class="note" style="margin:8px 0 0">Ao ligar a sincronização, uma cópia dos teus dados vai para este projeto na nuvem. Lê a <a href="#" onclick="abreLegal('priv');return false">política de privacidade</a>.</p>
+  </div>
+
+  <h2>Privacidade e termos</h2>
+  <div class="card">
+    <p class="note" style="margin:0 0 8px">Que dados a app guarda, onde ficam, os teus direitos e como apagar tudo. Também os termos de utilização e as licenças de terceiros.</p>
+    <div class="row" style="margin:0"><button class="btn" id="lgAbre" onclick="abreLegal()">Ver privacidade, termos e licenças</button></div>
+  </div>`;
+}
+
+/* ---- Privacidade, termos e licenças (abre a partir da aba Conta e do rodapé) ----
+   Textos de apoio escritos em linguagem simples; devem ser revistos por um jurista antes de serem dados como finais.
+   O contacto do responsável fica como marcador até o dono da app o preencher. */
+const LEGAL_VERSAO='19/12/2026 (rascunho v1)';
+const LEGAL_CONTACTO='[CONTACTO DO RESPONSÁVEL — a preencher pelo dono]';
+function abreLegal(sec){
+  TAB='legal';try{gavetaFecha(true)}catch(e){}render();
+  const el=sec&&document.getElementById('lg-'+sec);
+  if(el&&el.scrollIntoView)el.scrollIntoView();else scrollTo(0,0);
+}
+function legal(){
+  const L=(t)=>`<li style="margin:4px 0">${t}</li>`;
+  const ul=a=>`<ul style="margin:6px 0 0 18px;padding:0;line-height:1.55">${a.map(L).join('')}</ul>`;
+  const p=t=>`<p style="margin:8px 0;line-height:1.55">${t}</p>`;
+  return `<div class="card lg-topo"><b>Privacidade, termos e licenças</b>
+    <div class="note" style="margin-top:4px">Versão de ${LEGAL_VERSAO}. Em resumo: os teus dados ficam neste aparelho; só saem se tu ligares a sincronização, enviares um e-mail ou exportares ficheiros. A app é uma ajuda e não substitui o tacógrafo nem os documentos oficiais.</div>
+    <div class="row noprint" style="margin:10px 0 0">
+      <button class="btn" onclick="abreLegal('priv')">Política de privacidade</button>
+      <button class="btn" onclick="abreLegal('termos')">Termos de utilização</button>
+      <button class="btn" onclick="abreLegal('lic')">Licenças de terceiros</button>
+      <button class="btn" onclick="TAB='conta';render();scrollTo(0,0)">← Voltar à Conta</button></div></div>
+
+  <h2 id="lg-priv">Política de privacidade</h2>
+  <div class="card">
+    <b>1. Quem é responsável</b>
+    ${p(`A app não tem servidor próprio para guardar os teus dados: tudo o que carregas ou escreves fica guardado <b>no teu aparelho</b>. Para questões sobre a app e esta política: <b>${LEGAL_CONTACTO}</b>.`)}
+    ${p(`Se ligares a sincronização (ver ponto 4), os dados vão para o projeto na nuvem cujo endereço indicaste na aba Conta. Quem gere esse projeto é responsável pelos dados lá guardados.`)}
+    <b>2. Que dados a app trata</b>
+    ${ul([`Dados do cartão de condutor e dos ficheiros .ddd/.esm: nome, n.º do cartão, atividades (condução, trabalho, disponibilidade, descanso), horas, locais/países, matrículas, quilómetros e controlos registados.`,
+      `O que escreves tu: perfil (nome, empresa, matrícula, base, contacto), escala e contrato, notas, dias inseridos à mão (discos), destinos, extras, férias, licenças e faltas.`,
+      `Fotos dos discos, se as tirares ou carregares.`,
+      `Se usares a sincronização: o e-mail e a sessão da conta na nuvem.`])}
+    ${p(`<b>Ausências por doença:</b> marcar um período como baixa é um dado de saúde, que a lei protege de forma especial. Regista só as datas. Não escrevas diagnósticos, doenças ou outros detalhes médicos nas notas.`)}
+    <b>3. Onde ficam e durante quanto tempo</b>
+    ${p(`No armazenamento do navegador ou da app Android deste aparelho (localStorage e IndexedDB), separados por conta de condutor. Ficam lá até os apagares. A app não envia estatísticas de uso nem tem publicidade.`)}
+    <b>4. Sincronização na nuvem (opcional)</b>
+    ${p(`Está desligada até preencheres o endereço do projeto e entrares com e-mail e palavra-passe. Quando ligada, envia para esse projeto (serviço Supabase) uma cópia das tuas notas, perfil, contrato, ausências e, se a opção estiver marcada, os ficheiros do cartão. As fotos dos discos não são enviadas. Ao terminar a sessão, os dados continuam no aparelho e na nuvem.`)}
+    <b>5. Para que servem e com que base</b>
+    ${p(`Os dados servem só para te mostrar os teus tempos de condução, descansos, trabalho, horas extra e possíveis infrações, e para gerar os relatórios que pedires. Quando usas a app só para ti, isso é uso pessoal. A sincronização acontece porque tu a pedes, para teres os dados noutro aparelho.`)}
+    <b>6. Serviços de terceiros</b>
+    ${ul([`<b>Vercel</b> — aloja a app (a versão web e a app Android abrem-na a partir daí). Recebe dados técnicos de ligação, como o endereço IP e o tipo de navegador.`,
+      `<b>Google Fonts</b> (Google) — fornece os tipos de letra. Ao abrir a app, o teu aparelho liga-se aos servidores da Google, que recebem o endereço IP.`,
+      `<b>jsDelivr</b> — fornece a biblioteca usada para criar ficheiros Excel. O aparelho descarrega-a quando a app é instalada ou atualizada e quando exportas para Excel; o jsDelivr recebe o endereço IP.`,
+      `<b>Supabase</b> — só se ligares a sincronização (ponto 4).`,
+      `<b>A tua app de e-mail</b> — quando usas “Enviar por e-mail”, és tu que escolhes o destinatário e envias pela tua própria conta.`])}
+    ${p(`Estes serviços podem tratar dados fora da União Europeia, segundo as suas próprias políticas de privacidade.`)}
+    <b>7. Os teus direitos</b>
+    ${p(`Tens direito de acesso, retificação, apagamento, limitação, portabilidade e oposição (artigos 15.º a 21.º do RGPD — Regulamento (UE) 2016/679). Na prática, neste aparelho exerces quase todos sozinho:`)}
+    ${ul([`<b>Ver e corrigir:</b> todas as abas mostram os teus dados; o perfil corrige-se na aba Conta.`,
+      `<b>Levar os dados:</b> aba Exportar → Backup (JSON), Excel, CSV e ficheiros .ddd.`,
+      `<b>Apagar tudo neste aparelho:</b> aba Conta → Contas neste aparelho → ✕ (apaga notas, ficheiros do cartão e fotos dessa conta). Também podes limpar os dados do site no navegador ou desinstalar a app Android.`,
+      `<b>Apagar da nuvem:</b> pede-o a quem gere o projeto de sincronização. A app ainda não tem um botão para isso.`])}
+    ${p(`Se achares que os teus dados não foram bem tratados, podes apresentar queixa à Comissão Nacional de Proteção de Dados (CNPD), a autoridade de controlo em Portugal (artigo 77.º do RGPD).`)}
+    <b>8. Dados de outras pessoas</b>
+    ${p(`Se carregares ficheiros ou criares contas de outros condutores neste aparelho, és tu que tens de garantir que eles sabem e concordam.`)}
+    <b>9. Alterações</b>
+    ${p(`Esta política pode mudar quando a app mudar. A data da versão aparece no topo desta página.`)}
+  </div>
+
+  <h2 id="lg-termos">Termos de utilização</h2>
+  <div class="card">
+    ${ul([`<b>Ferramenta de apoio.</b> A app ajuda-te a acompanhar os teus tempos. Não é um tacógrafo, não é um aparelho homologado e não substitui o tacógrafo, o cartão de condutor, as impressões do tacógrafo, as folhas de registo (discos) nem qualquer documento oficial.`,
+      `<b>Não é documento oficial.</b> Os relatórios, o Dossier PDF e as exportações são feitos pela app a partir dos teus dados. Não têm valor de prova oficial e não substituem os registos que tens de apresentar numa fiscalização.`,
+      `<b>Os cálculos podem ter erros.</b> A leitura dos ficheiros e as regras (Reg. (CE) 561/2006, Reg. (UE) 165/2014, DL 84/2026 e outras) foram programadas com cuidado, mas podem ter falhas, estar desatualizadas ou não cobrir o teu caso. Em caso de dúvida, confirma no tacógrafo, junto da empresa ou de uma entidade competente.`,
+      `<b>A responsabilidade é do condutor.</b> Cumprir os tempos de condução e descanso, usar corretamente o tacógrafo e guardar os registos é obrigação tua (e da empresa). A app não decide por ti.`,
+      `<b>Dias inseridos à mão.</b> Os dados que escreves na aba Discos são da tua responsabilidade e devem corresponder aos registos reais. Não uses a app para criar ou alterar registos que não correspondam à verdade: falsificar registos de tempo de condução é uma infração grave.`,
+      `<b>Salários e horas extra</b> são estimativas para te orientares e não substituem o recibo de vencimento, o contrato ou o acordo coletivo aplicável.`,
+      `<b>Cópias de segurança.</b> Os dados estão no teu aparelho; se o perderes ou limpares o navegador, perdes os dados. Faz backups regulares (aba Exportar).`,
+      `<b>Sem garantias.</b> A app é fornecida tal como está, sem garantia de funcionamento contínuo ou sem erros, nos limites permitidos pela lei.`,
+      `<b>Direitos de autor.</b> O código, o desenho e os ícones da app pertencem ao autor (todos os direitos reservados). As bibliotecas e tipos de letra de terceiros têm as suas próprias licenças (ver abaixo).`])}
+  </div>
+
+  <h2 id="lg-lic">Licenças de terceiros</h2>
+  <div class="card">
+    ${ul([`<b>xlsx-js-style 1.2.0</b> (inclui SheetJS Community Edition 0.18.5) — criação de ficheiros Excel. Licença Apache 2.0. Copyright (C) 2012-present SheetJS LLC; xlsx-js-style por gitbrent. <span class="note">https://www.apache.org/licenses/LICENSE-2.0</span>`,
+      `<b>Barlow Condensed</b> — tipo de letra. SIL Open Font License 1.1. Copyright 2017 The Barlow Project Authors (https://github.com/jpt/barlow). <span class="note">https://openfontlicense.org</span>`,
+      `<b>IBM Plex Sans</b> e <b>IBM Plex Mono</b> — tipos de letra. SIL Open Font License 1.1. Copyright © 2017 IBM Corp. com o nome reservado “Plex”. <span class="note">https://openfontlicense.org</span>`])}
+    ${p(`<span class="note">As ferramentas usadas só para preparar a versão publicada (minificação e ofuscação do código) não fazem parte da app que corre no teu aparelho.</span>`)}
   </div>`;
 }
 
@@ -2444,7 +2547,8 @@ function ferias(){
       <label class="note">Até <input type="date" data-a="fim" value="${esc(D.fim)}"></label>
       <span class="chip" id="aChip" ${nd.length?'':'hidden'}>${ausChipTxt(nd)}</span>
     </div>
-    <div class="row"><label class="note" style="flex:1">Nota <input class="obs" data-a="nota" value="${esc(D.nota)}" placeholder="ex.: n.º do certificado de incapacidade" style="width:100%"></label></div>
+    <div class="row"><label class="note" style="flex:1">Nota <input class="obs" data-a="nota" value="${esc(D.nota)}" placeholder="ex.: referência interna (sem dados médicos)" style="width:100%"></label></div>
+    <div class="row"><span class="note">Baixas são dados de saúde: regista só as datas e não escrevas diagnósticos ou detalhes médicos na nota.</span></div>
     <div class="row"><button class="btn amber" id="aSave">${D.id?'Guardar alterações':'Guardar'}</button><button class="btn" id="aNew">Limpar</button></div>
   </div>
 
