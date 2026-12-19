@@ -468,20 +468,31 @@ function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&l
 /* ============ PARSER .DDD/.ESM (Anexo 1B/1C) ============ */
 function parseDDD(buf){
   const u=new Uint8Array(buf), dv=new DataView(buf);
-  const B={};let i=0;
+  // Cada bloco: FID (2 bytes) + appendix (1 byte) + tamanho (2 bytes) + dados (Reg. 2016/799, Anexo IC, Apêndice 7, DDP_041–046).
+  // appendix 00 = dados da DF Tachograph (1.ª geração) ou informação comum; 01 = assinatura desses dados;
+  // appendix 02 = dados da DF Tachograph_G2 (2.ª geração); 03 = assinatura desses dados.
+  const B={},B2={};let i=0;
   while(i+5<=u.length){
     const fid=(u[i]<<8|u[i+1]), app=u[i+2], ln=dv.getUint16(i+3);
     if(i+5+ln>u.length)break;
     if(app===0){(B[fid]=B[fid]||[]).push(buf.slice(i+5,i+5+ln))}
+    else if(app===2){(B2[fid]=B2[fid]||[]).push(buf.slice(i+5,i+5+ln))}
     i+=5+ln;
   }
   const txt=(ab,o,n)=>{let s='';const a=new Uint8Array(ab,o,n);for(const c of a)if(c>=32)s+=String.fromCharCode(c);return s.trim()};
   const t4=(ab,o)=>new DataView(ab).getUint32(o);
-  const out={days:[],vehicles:[],places:[],events:[],faults:[],controls:[],ident:null,dl:null,gen:B[0x0501]?(new Uint8Array(B[0x0501][0])[0]>=2?2:1):1};
-  if(B[0x0520]){const ab=B[0x0520][0];out.ident={card:txt(ab,1,16),ap:txt(ab,66,35),nome:txt(ab,102,35)}}
+  const temG2=Object.keys(B2).length>0;
+  const out={days:[],vehicles:[],places:[],events:[],faults:[],controls:[],ident:null,dl:null,gen:temG2?2:1,
+    g2:temG2?{lidos:[],ignorados:[]}:null};
+  // Identificação (EF 0520): CardIdentification + DriverCardHolderIdentification, iguais nas duas gerações.
+  const leIdent=ab=>ab.byteLength>=137?{card:txt(ab,1,16),ap:txt(ab,66,35),nome:txt(ab,102,35)}:null;
+  if(B[0x0520])out.ident=leIdent(B[0x0520][0]);
+  if(!out.ident&&B2[0x0520]){out.ident=leIdent(B2[0x0520][0]);if(out.ident)out.g2.lidos.push(0x0520)}
   if(B[0x050e])out.dl=t4(B[0x050e][0],0);
-  if(B[0x0504]){
-    const ab=B[0x0504][0], dv2=new DataView(ab);
+  // Atividades (EF 0504): o formato CardDriverActivity é o mesmo nas duas gerações (só muda o tamanho do buffer).
+  const leAtiv=ab=>{
+    if(ab.byteLength<4+12)return [];
+    const dv2=new DataView(ab);
     const pOld=dv2.getUint16(0), pNew=dv2.getUint16(2), N=ab.byteLength-4;
     const U8=new Uint8Array(ab);
     const rd=(off,n)=>{off=((off%N)+N)%N;const r=new Uint8Array(n);for(let k=0;k<n;k++)r[k]=U8[4+((off+k)%N)];return r};
@@ -515,8 +526,17 @@ function parseDDD(buf){
       if(off%N===pOld%N||!r.prev)break;
       off=((off-r.prev)%N+N)%N;
     }
-    out.days.push(...[...vistos.values()].sort((a,b)=>a.ts-b.ts));
+    return [...vistos.values()];
+  };
+  const dias=new Map();
+  if(B[0x0504])for(const d of leAtiv(B[0x0504][0]))dias.set(d.ts,d);
+  if(B2[0x0504]){
+    // junta os dias da 2.ª geração; se o mesmo dia existir nas duas, fica o que tem mais mudanças de atividade
+    let n=0;
+    for(const d of leAtiv(B2[0x0504][0])){const a=dias.get(d.ts);if(!a||d.ch.length>a.ch.length){dias.set(d.ts,d);n++}}
+    out.g2.lidos.push(0x0504);out.g2.diasNovos=n;
   }
+  out.days.push(...[...dias.values()].sort((a,b)=>a.ts-b.ts));
   if(B[0x0505]){
     const ab=B[0x0505][0],n=(ab.byteLength-2)/31|0,dv2=new DataView(ab);
     for(let k=0;k<n;k++){const o=2+k*31,f=dv2.getUint32(o+6);
@@ -533,6 +553,8 @@ function parseDDD(buf){
   evParse(0x0502,out.events);evParse(0x0503,out.faults);
   if(B[0x0508]){const ab=B[0x0508][0],u2=new Uint8Array(ab),dv2=new DataView(ab),t=dv2.getUint32(1);
     if(t>500000000)out.controls.push({tipo:u2[0],t,card:txt(ab,6,16),reg:txt(ab,24,14)});}
+  // blocos da 2.ª geração que ainda não interpretamos (tamanhos dos registos por confirmar na especificação)
+  if(temG2)out.g2.ignorados=Object.keys(B2).map(Number).filter(f=>!out.g2.lidos.includes(f)).sort((a,b)=>a-b);
   return out;
 }
 
@@ -830,6 +852,17 @@ async function selApp(){
   }
   return false;
 }
+/* aplicação de 2.ª geração (tacógrafo inteligente), AID do Anexo IC, Apêndice 2, TCS_37 */
+const AID_G2=[0xFF,0x53,0x4D,0x52,0x44,0x54];
+async function temAppG2(){ // só verifica se a DF Tachograph_G2 existe; não lê nada dela
+  try{
+    for(const p2 of [0x0C,0x00]){
+      const r=await apdu(new Uint8Array([0x00,0xA4,0x04,p2,0x06,...AID_G2]));
+      if(r.sw===0x9000)return true;
+    }
+  }catch(e){}
+  return false;
+}
 async function selEF(fid){
   for(const p2 of [0x0C,0x00]){
     const r=await apdu(new Uint8Array([0x00,0xA4,0x02,p2,0x02,fid>>8,fid&255]));
@@ -930,6 +963,10 @@ async function rdLerCartao(){
       await new Promise(s=>setTimeout(s,0));
     }
     if(!ficheiro.length)throw new Error('Não saiu nada do cartão.');
+    // depois de ler tudo como 1.ª geração: ver se o cartão também tem a aplicação de 2.ª geração
+    RD.g2=await temAppG2();
+    if(RD.g2)rlog('Este cartão é de 2.ª geração (tacógrafo inteligente). Por agora só são lidos os dados da parte de 1.ª geração.','warn');
+    else rlog('Cartão de 1.ª geração (sem aplicação de 2.ª geração).','dim');
     if(semAss)rlog(semAss+' ficheiro(s) sem assinatura digital — os dados estão cá, mas este .ddd não serve como cópia oficial.','warn');
     RD.ddd=ficheiro;
     const p=parseDDD(ficheiro.buffer.slice(ficheiro.byteOffset,ficheiro.byteOffset+ficheiro.byteLength));
