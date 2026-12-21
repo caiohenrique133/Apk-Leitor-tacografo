@@ -66,3 +66,22 @@ A app voltou a tentar abrir `cdn.jsdelivr.net` (bloqueado neste ambiente). Não 
 - Confirmar no EUR-Lex o texto do art. 8.º/6 e 8.º/7.
 - Trazer para o motor de regras os avisos LEVE, as regras de `infNovas()` e o checklist de `fisc()`.
 - Citações ao DL 237/2007 no trabalho noturno (`infNovas()` e comentário de `NOITE_LEGAL`): para o Agente de Legislação (quinta).
+
+## Agente de Cálculo (novo, pedido pelo dono a 21/12/2026)
+Ramos `calculo-2026-12-21` (juntado a `agentes-diario`) e `calculo-beta-2026-12-21` (levado para `beta`). Li os diffs:
+- `595e93c`: média de 48 h só com as semanas de calendário dos últimos 4 meses (Diretiva 2002/15/CE, art. 4.º a). Certo.
+- `1ed2305` / `9ae4d44` (beta): a «Margem até 90h», a barra das 90 h e as colunas do Excel passam a usar a condução nas duas semanas fixas (art. 6.º/3) em vez do período entre descansos de 45 h. O período entre descansos fica no ecrã, marcado como informativo. Está de acordo com as decisões 2 e 3 do dono; a «bissemanal atual» (Cond+OT+Disp) não mudou.
+- `08cad01` / `defa8cd` (beta): o prazo da compensação conta a partir da semana em que o semanal reduzido acaba. É uma extensão da decisão 6 do dono: aceite, mas fica como pergunta.
+- Na beta, um cenário antigo de compensação só ganhou mais uma semana de dados (o prazo mudou); continua a provar a mesma regra.
+
+Testes repetidos por mim depois de juntar:
+```
+agentes-diario: node --test → # tests 25 · # pass 25 · # fail 0
+                navegador   → separadores percorridos: 14 · erros: nenhum (saída 0)
+                build       → dist/ pronto · index.html 269 KB → 423 KB (saída 0)
+beta:           correr.py   → 33 PASSA, 0 FALHA · Abas percorridas: 14, erros: nenhum
+                build       → dist/ pronto · index.html 284 KB → 439 KB (saída 0)
+```
+Nenhum commit rejeitado. Nota do Juiz: **8** (ver placar).
+
+Perguntas do Agente de Cálculo para o dono: (1) manter a regra fixa da decisão 6 ou deixar a app escolher a semana que evita a infração «2 semanais em 2 semanas»; (2) a decisão 6 vale também para o prazo da compensação?; (3) na média de 48 h, uma semana sem registos conta 0 h ou fica de fora, e a janela é móvel (17 semanas) ou por períodos fixos de 4 meses?; (4) a parte de um semanal reduzido acima de 24 h pode servir para compensar?
