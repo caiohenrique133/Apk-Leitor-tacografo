@@ -8,7 +8,10 @@ Regra: um agente com média abaixo de 5 em 3 execuções seguidas é eliminado e
 - A "bissemanal atual" usa as duas semanas fixas com condução + outros trabalhos + disponibilidade.
 - O limite legal de 90 h é só da condução.
 - 21/12/2026: a sobra de um descanso diário que compensa um semanal reduzido conta **acima das 11 h**.
-- 21/12/2026: um descanso semanal que fica entre duas semanas conta **só na semana em que acaba** (art. 8.º/9).
+- 21/12/2026: um descanso semanal que fica entre duas semanas conta **só na semana em que acaba** (art. 8.º/9). É uma regra fixa: a app não escolhe a semana que evita a infração.
+- 21/12/2026: prazo da compensação de um semanal reduzido como na lei (art. 8.º/6: até ao fim da 3.ª semana a seguir à semana em questão); a semana em questão é aquela a que o semanal é atribuído, ou seja, a semana em que acaba.
+- 21/12/2026: na média de 48 h, as semanas sem registos ficam de fora (não contam como 0 h).
+- 21/12/2026: as horas de um semanal reduzido acima das 24 h **não** servem para compensar.
 
 ## Agentes eliminados
 (nenhum)
