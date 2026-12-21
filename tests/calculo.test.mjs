@@ -63,6 +63,36 @@ test('Margem até 90h e barra da bissemanal usam as duas semanas fixas (art. 6.�
   assert.equal(barra[1],'bad');assert.equal(+barra[2],100);
 });
 
+/* ---------- 3. Prazo da compensação: a contar da semana em que o semanal reduzido ACABA (art. 8.º/6 + 8.º/9, decisão do dono) ---------- */
+// Semanal reduzido de 39 h de dom 08/11 15:00 a ter 10/11 06:00 (falta 6 h): começa na semana de 02/11, acaba na de 09/11.
+// Decisão do dono: conta na semana em que acaba (09/11) → prazo: fim da 3.ª semana seguinte = dom 06/12/2026.
+// A compensação (51 h = 45 h + 6 h de uma só vez) acaba a qua 02/12: está dentro do prazo.
+function cenarioCompEntreSemanas(){
+  const T=turno(540),lista=[];
+  for(let d=0;d<7;d++)lista.push([min(2026,11,2,6)+d*1440,T]);         // seg 02/11 a dom 08/11 (acaba 15:00)
+  for(let d=0;d<4;d++)lista.push([min(2026,11,10,6)+d*1440,T]);        // ter 10/11 a sex 13/11 (acaba 15:00)
+  for(let d=0;d<5;d++)lista.push([min(2026,11,15,12)+d*1440,T]);       // 45 h → dom 15/11 12:00 … qui 19/11 (acaba 21:00)
+  for(let d=0;d<5;d++)lista.push([min(2026,11,21,18)+d*1440,T]);       // 45 h → sáb 21/11 18:00 … qua 25/11 (acaba qui 03:00)
+  for(let d=0;d<3;d++)lista.push([min(2026,11,28,0)+d*1440,T]);        // 45 h → sáb 28/11 00:00 … seg 30/11 (acaba 09:00)
+  lista.push([min(2026,12,2,12),T]);                                   // 51 h → qua 02/12 12:00
+  return deTurnos(lista);
+}
+test('Compensação: o prazo conta a partir da semana em que o semanal reduzido acaba', ()=>{
+  const {t0,plano}=cenarioCompEntreSemanas();
+  const r=corre(SRC,plano,t0);
+  const red=r.RESTS.filter(x=>x.status==='SEMANAL REDUZIDO');
+  assert.equal(red.length,1,JSON.stringify(r.RESTS.map(x=>x.status)));
+  assert.equal(red[0].falta,6*60);
+  assert.equal(red[0].comp,'COMPENSADO','a compensação de 02/12 está dentro do prazo (06/12)');
+  assert.ok(!r.infracoes.some(x=>x.k==='comp'));
+});
+test('Compensação: sem a compensação, o prazo mostrado é 06/12/2026 (fim da 3.ª semana depois da semana de 09/11)', ()=>{
+  const {t0,plano}=cenarioCompEntreSemanas();
+  plano.splice(plano.length-T_LEN-1,1,[2700,0]);                       // o último descanso passa a ter 45 h certas
+  const r=corre(SRC,plano,t0);
+  const red=r.RESTS.find(x=>x.status==='SEMANAL REDUZIDO');
+  assert.equal(red.comp,'COMPENSAR 6:00 ATÉ 06/12/2026');
+});
 /* ---------- 4. Provas de que as outras contas estão certas (decisões do dono) ---------- */
 // semana de 02/11: 5 turnos com 7h condução + 3h outros trabalhos + 2h disponibilidade
 const MIX=[[240,3],[45,0],[180,3],[180,2],[120,1]];
