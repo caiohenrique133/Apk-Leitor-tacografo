@@ -300,6 +300,19 @@
       [!tem(R,'comp').length,'sem infração de compensação',tem(R,'comp')]];
   });
 
+  caso('jurídico: ecrã de privacidade, termos e licenças e aviso «não é documento oficial» no Dossier',()=>{
+    const dias=mkDias('2026-11-02',3,i=>i<2?{m:DIA}:null);carrega({dias});
+    TAB='legal';render();const h=document.getElementById('sec').innerHTML;
+    TAB='fisc';render();const f=document.getElementById('sec').innerHTML;
+    TAB='painel';render();const pn=document.getElementById('sec').innerHTML;
+    return [[/Política de privacidade/.test(h)&&/Termos de utilização/.test(h)&&/Licenças de terceiros/.test(h),'ecrã com as 3 secções',h.length],
+      [!/Google Fonts|jsDelivr/.test(h),'não cita serviços que a beta já não usa',(h.match(/Google Fonts|jsDelivr/g)||[])],
+      [/Transferências › Tacografo/.test(h),'avisa das cópias na pasta Transferências (Android)',''],
+      [/não é um documento oficial/.test(f),'Dossier (Fiscalização) abre com o aviso',f.slice(0,200)],
+      [!/não é um documento oficial/.test(pn),'o aviso não aparece nas outras abas',''],
+      [!!document.getElementById('lgLink'),'ligação no rodapé','']];
+  });
+
   g.correrCenarios=async function(filtro){
     const out=[];
     for(const c of C){if(filtro&&!c.nome.includes(filtro))continue;

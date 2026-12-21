@@ -2278,7 +2278,7 @@ function conta(){
 /* ---- Privacidade, termos e licenças (abre a partir da aba Conta e do rodapé) ----
    Textos de apoio escritos em linguagem simples; devem ser revistos por um jurista antes de serem dados como finais.
    O contacto do responsável fica como marcador até o dono da app o preencher. */
-const LEGAL_VERSAO='19/12/2026 (rascunho v1)';
+const LEGAL_VERSAO='21/12/2026 (rascunho v1, versão beta)';
 const LEGAL_CONTACTO='[CONTACTO DO RESPONSÁVEL — a preencher pelo dono]';
 function abreLegal(sec){
   TAB='legal';try{gavetaFecha(true)}catch(e){}render();
@@ -2309,15 +2309,15 @@ function legal(){
       `Se usares a sincronização: o e-mail e a sessão da conta na nuvem.`])}
     ${p(`<b>Ausências por doença:</b> marcar um período como baixa é um dado de saúde, que a lei protege de forma especial. Regista só as datas. Não escrevas diagnósticos, doenças ou outros detalhes médicos nas notas.`)}
     <b>3. Onde ficam e durante quanto tempo</b>
-    ${p(`No armazenamento do navegador ou da app Android deste aparelho (localStorage e IndexedDB), separados por conta de condutor. Ficam lá até os apagares. A app não envia estatísticas de uso nem tem publicidade.`)}
+    ${p(`No armazenamento do navegador ou da app Android deste aparelho (localStorage e IndexedDB), separados por conta de condutor. Na app Android, os ficheiros do cartão, as fotos dos discos, os relatórios e os backups ficam também na pasta Transferências › Tacografo do telemóvel. Ficam lá até os apagares. A app não envia estatísticas de uso nem tem publicidade.`)}
     <b>4. Sincronização na nuvem (opcional)</b>
     ${p(`Está desligada até preencheres o endereço do projeto e entrares com e-mail e palavra-passe. Quando ligada, envia para esse projeto (serviço Supabase) uma cópia das tuas notas, perfil, contrato, ausências e, se a opção estiver marcada, os ficheiros do cartão. As fotos dos discos não são enviadas. Ao terminar a sessão, os dados continuam no aparelho e na nuvem.`)}
     <b>5. Para que servem e com que base</b>
     ${p(`Os dados servem só para te mostrar os teus tempos de condução, descansos, trabalho, horas extra e possíveis infrações, e para gerar os relatórios que pedires. Quando usas a app só para ti, isso é uso pessoal. A sincronização acontece porque tu a pedes, para teres os dados noutro aparelho.`)}
     <b>6. Serviços de terceiros</b>
-    ${ul([`<b>Vercel</b> — aloja a app (a versão web e a app Android abrem-na a partir daí). Recebe dados técnicos de ligação, como o endereço IP e o tipo de navegador.`,
-      `<b>Google Fonts</b> (Google) — fornece os tipos de letra. Ao abrir a app, o teu aparelho liga-se aos servidores da Google, que recebem o endereço IP.`,
-      `<b>jsDelivr</b> — fornece a biblioteca usada para criar ficheiros Excel. O aparelho descarrega-a quando a app é instalada ou atualizada e quando exportas para Excel; o jsDelivr recebe o endereço IP.`,
+    ${ul([`<b>Vercel</b> — aloja a versão web da app. A app Android traz a app dentro dela e arranca sem rede; quando há rede, vai ao Vercel ver se há uma versão nova e descarregá-la. O Vercel recebe dados técnicos de ligação, como o endereço IP e o tipo de navegador.`,
+      `<b>Tipos de letra e biblioteca do Excel</b> — vêm dentro da app. Não há ligações à Google nem a outros servidores para os carregar.`,
+      `<b>OpenStreetMap</b> — só se tocares numa posição GPS registada no cartão (cartões de 2.ª geração): abre o mapa no site do OpenStreetMap, que recebe o endereço IP e a posição tocada.`,
       `<b>Supabase</b> — só se ligares a sincronização (ponto 4).`,
       `<b>A tua app de e-mail</b> — quando usas “Enviar por e-mail”, és tu que escolhes o destinatário e envias pela tua própria conta.`])}
     ${p(`Estes serviços podem tratar dados fora da União Europeia, segundo as suas próprias políticas de privacidade.`)}
@@ -2325,7 +2325,7 @@ function legal(){
     ${p(`Tens direito de acesso, retificação, apagamento, limitação, portabilidade e oposição (artigos 15.º a 21.º do RGPD — Regulamento (UE) 2016/679). Na prática, neste aparelho exerces quase todos sozinho:`)}
     ${ul([`<b>Ver e corrigir:</b> todas as abas mostram os teus dados; o perfil corrige-se na aba Conta.`,
       `<b>Levar os dados:</b> aba Exportar → Backup (JSON), Excel, CSV e ficheiros .ddd.`,
-      `<b>Apagar tudo neste aparelho:</b> aba Conta → Contas neste aparelho → ✕ (apaga notas, ficheiros do cartão e fotos dessa conta). Também podes limpar os dados do site no navegador ou desinstalar a app Android.`,
+      `<b>Apagar tudo neste aparelho:</b> aba Conta → Contas neste aparelho → ✕ (apaga notas, ficheiros do cartão e fotos dessa conta). Também podes limpar os dados do site no navegador ou desinstalar a app Android. <b>Atenção:</b> na app Android, as cópias guardadas na pasta Transferências › Tacografo (ficheiros do cartão, fotos dos discos, relatórios e backups) não são apagadas por estes passos: apaga essa pasta com a app de ficheiros do telemóvel.`,
       `<b>Apagar da nuvem:</b> pede-o a quem gere o projeto de sincronização. A app ainda não tem um botão para isso.`])}
     ${p(`Se achares que os teus dados não foram bem tratados, podes apresentar queixa à Comissão Nacional de Proteção de Dados (CNPD), a autoridade de controlo em Portugal (artigo 77.º do RGPD).`)}
     <b>8. Dados de outras pessoas</b>
