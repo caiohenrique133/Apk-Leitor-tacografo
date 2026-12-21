@@ -269,6 +269,23 @@
     return [[p.length===1&&p[0].ini==='2026-11-09T00:00','só as semanas 09/11–22/11 ficam com 1 semanal (infração)',p]];
   });
 
+  // Agente de Cálculo (21/12/2026): turnos em horas absolutas (UTC) → sequência para porDias
+  const deTurnos=lista=>{const seq=[];let t=null;
+    for(const [ini,segs] of lista){const a=Date.parse(ini)/60000;if(t!=null&&a>t)seq.push([a-t,0]);seq.push(...segs);t=a+segs.reduce((x,[d])=>x+d,0)}
+    return porDias(lista[0][0],seq)};
+  const somaDias=(iso,n,h)=>new Date(Date.parse(iso+'T'+h+':00Z')+n*86400000).toISOString().slice(0,16)+':00Z';
+  caso('margem até 90h usa as duas semanas fixas (art. 6.º/3), não o período entre descansos de 45h',()=>{
+    const C9=[[270,3],[45,0],[270,3]],lista=[];
+    for(let d=0;d<6;d++)lista.push([somaDias('2026-11-02',d,'06:00'),C9]);   // 54h na semana de 02/11
+    for(let d=0;d<5;d++)lista.push([somaDias('2026-11-09',d,'12:45'),C9]);   // 45h de descanso; 45h na semana de 09/11
+    const R=carrega({dias:deTurnos(lista)});
+    const h=lei84(),m=h.match(/<div class="kpi ([^"]*)"><span>Margem até 90h<\/span><b>([^<]*)<\/b>/);
+    const b=h.match(/até às 90h de condução[^]*?<div class="bar ([^"]*)"><i style="width:([\d.]+)%"/);
+    return [[R.weeks[R.weeks.length-1].cond2==='99:00','condução nas duas semanas fixas: 99:00',R.weeks],
+      [m&&m[2]==='-9:00'&&m[1]==='bad','Margem até 90h = −9:00 (vermelho)',m&&[m[1],m[2]]],
+      [b&&b[1]==='bad'&&+b[2]===100,'barra das 90h cheia e vermelha',b&&[b[1],b[2]]]];
+  });
+
   g.correrCenarios=async function(filtro){
     const out=[];
     for(const c of C){if(filtro&&!c.nome.includes(filtro))continue;
