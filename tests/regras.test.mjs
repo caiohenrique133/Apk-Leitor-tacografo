@@ -47,3 +47,28 @@ test('Compensação: o mesmo descanso longo pode compensar dois semanais reduzid
   assert.equal(reds.length,2);
   assert.deepEqual(reds.map(x=>x.compOk),[true,true]);
 });
+
+/* ---------- 2. contagem dos repousos diários reduzidos (art. 4.º g) e 8.º/4) ---------- */
+// turnos de 13h; descansos de 10h (reduzido), 10h (reduzido), 8h (insuficiente: não é reduzido) e 10h (reduzido)
+test('Reduzidos: um descanso de menos de 9h não conta como «reduzido» (máx. 3 entre semanais)', ()=>{
+  const p=plano(turno(780),R(600),turno(780),R(600),turno(780),R(480),turno(780),R(600),turno(780));
+  const r=corre(SRC,p,T0);
+  assert.deepEqual(r.RESTS.map(x=>x.status),['DIÁRIO REDUZIDO','DIÁRIO REDUZIDO','INSUFICIENTE','DIÁRIO REDUZIDO']);
+  assert.deepEqual(r.RESTS.map(x=>x.red),[1,2,2,3]);
+  assert.ok(r.RESTS.every(x=>x.max3==='OK'),'só houve 3 reduzidos');
+  assert.ok(!r.infracoes.some(x=>x.k==='red'),'sem infração «mais de 3 reduzidos»');
+  assert.ok(r.infracoes.some(x=>x.k==='rep'),'o descanso de 8h continua a ser infração (repouso insuficiente)');
+});
+test('Reduzidos: o 4.º reduzido a sério continua a dar infração', ()=>{
+  const p=plano(turno(780),R(600),turno(780),R(600),turno(780),R(600),turno(780),R(600),turno(780));
+  const r=corre(SRC,p,T0);
+  assert.deepEqual(r.RESTS.map(x=>x.red),[1,2,3,4]);
+  assert.equal(r.RESTS[3].max3,'EXCEDIDO');
+  assert.ok(r.infracoes.some(x=>x.k==='red'));
+  assert.ok(r.alertas.some(a=>/4\.º descanso reduzido/.test(a.txt)));
+});
+test('Reduzidos: o semanal volta a pôr a contagem a zero', ()=>{
+  const p=plano(turno(780),R(600),turno(780),R(600),turno(780),R(600),turno(780),R(2700),turno(780),R(600),turno(780));
+  const r=corre(SRC,p,T0);
+  assert.deepEqual(r.RESTS.map(x=>x.red),[1,2,3,0,1]);
+});

@@ -1351,7 +1351,7 @@ function rebuild(){
     else if(r.dentro>=11*60){r.status='DIÁRIO REGULAR'}
     else if(r.dentro>=9*60&&r.pausaMax>=3*60&&!r.est){r.status='DIÁRIO REGULAR';r.frac=true}
     else if(r.dentro>=9*60){r.status='DIÁRIO REDUZIDO';r.fracDuvida=r.est&&r.pausaMax>=3*60;red++}
-    else{r.status='INSUFICIENTE';red++}
+    else{r.status='INSUFICIENTE'} // menos de 9h não é «reduzido» (art. 4.º g): já é infração própria e não entra na contagem do art. 8.º/4
     r.cabe24=r.dentro>=(r.frac?9*60:11*60)||r.weekly&&r.dentro>=11*60; // descanso regular dentro das 24h
     r.excede24=r.dentro<9*60;                  // nem um reduzido coube nas 24h
     r.red=red;r.max3=red<=3?'OK':'EXCEDIDO';
