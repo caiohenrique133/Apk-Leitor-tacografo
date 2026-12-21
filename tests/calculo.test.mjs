@@ -43,6 +43,26 @@ test('Média 4 meses: só entram as semanas de calendário dos últimos 4 meses 
   assert.ok(r.infracoes.some(x=>x.k==='m4'&&x.ini<min(2026,6,1)));
 });
 
+/* ---------- 2. Margem até 90 h: duas semanas FIXAS seguidas (art. 6.º/3), não o período entre descansos de 45 h ---------- */
+// semana 02/11: 6 turnos de 9 h de condução (54 h); descanso de 45 h sáb→seg; semana 09/11: 5 turnos de 9 h (45 h).
+// Condução nas duas semanas fixas = 99 h → já passou as 90 h. O período «entre descansos ≥ 45 h» recomeça e só tem 45 h.
+test('Margem até 90h e barra da bissemanal usam as duas semanas fixas (art. 6.º/3)', ()=>{
+  const C9=[[270,3],[45,0],[270,3]];
+  const lista=[];
+  for(let d=0;d<6;d++)lista.push([min(2026,11,2,6)+d*1440,C9]);       // seg 02/11 a sáb 07/11 (acaba 15:45)
+  for(let d=0;d<5;d++)lista.push([min(2026,11,9,12,45)+d*1440,C9]);   // seg 09/11 12:45 (depois de 45 h) a sex 13/11
+  const {t0,plano}=deTurnos(lista);
+  const r=corre(SRC,plano,t0,undefined,'lei84');
+  const w=r.WEEKS[r.WEEKS.length-1];
+  assert.equal(hm(w.cond2),'99:00','condução nas duas semanas fixas');
+  assert.ok(r.infracoes.some(x=>x.k==='bis'),'a infração das 90 h já existia (motor de regras)');
+  const kpi=nome=>{const m=r.html.match(new RegExp('<div class="kpi ([^"]*)"><span>'+nome+'</span><b>([^<]*)</b>'));return m&&{cls:m[1],val:m[2]}};
+  assert.deepEqual(kpi('Margem até 90h'),{cls:'bad',val:'-9:00'},'a margem tem de ser 90h − 99h = −9h, não a do período entre descansos');
+  const barra=r.html.match(/até às 90h de condução[^]*?<div class="bar ([^"]*)"><i style="width:([\d.]+)%"/);
+  assert.ok(barra,'barra da bissemanal');
+  assert.equal(barra[1],'bad');assert.equal(+barra[2],100);
+});
+
 /* ---------- 4. Provas de que as outras contas estão certas (decisões do dono) ---------- */
 // semana de 02/11: 5 turnos com 7h condução + 3h outros trabalhos + 2h disponibilidade
 const MIX=[[240,3],[45,0],[180,3],[180,2],[120,1]];
