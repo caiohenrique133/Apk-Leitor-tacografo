@@ -181,7 +181,8 @@
   caso('compensação de semanal reduzido tem de ser gozada de uma só vez',()=>{
     // semana 1: seg–sáb, reduzido de 38h (falta 7h); depois só descansos diários de 13–14h e semanais de 45h certos
     const D13=[['00:00',0],['07:00',2],['07:15',3],['11:45',0],['12:30',3],['16:30',2],['18:00',0]]; // 11h de turno → 13h de descanso
-    const dias=mkDias('2026-10-05',35,(i,iso)=>{const w=Math.floor(i/7),dw=i%7;
+    // o reduzido (sáb 10/10 → seg 12/10) conta na semana em que acaba (12/10): prazo até dom 08/11 → os dados vão até 15/11
+    const dias=mkDias('2026-10-05',42,(i,iso)=>{const w=Math.floor(i/7),dw=i%7;
       if(w===0)return dw<6?{m:DIA}:null;
       if(dw<5)return {m:D13};return null});
     // fins de semana de 45h exatos: sex 18:00 → dom 15:00 + turno curto ao domingo
@@ -284,6 +285,19 @@
     return [[R.weeks[R.weeks.length-1].cond2==='99:00','condução nas duas semanas fixas: 99:00',R.weeks],
       [m&&m[2]==='-9:00'&&m[1]==='bad','Margem até 90h = −9:00 (vermelho)',m&&[m[1],m[2]]],
       [b&&b[1]==='bad'&&+b[2]===100,'barra das 90h cheia e vermelha',b&&[b[1],b[2]]]];
+  });
+  caso('compensação: o prazo conta a partir da semana em que o semanal reduzido acaba (art. 8.º/9, decisão do dono)',()=>{
+    const T=turno(540),lista=[];
+    for(let d=0;d<7;d++)lista.push([somaDias('2026-11-02',d,'06:00'),T]);   // seg 02/11 a dom 08/11 (acaba 15:00)
+    for(let d=0;d<4;d++)lista.push([somaDias('2026-11-10',d,'06:00'),T]);   // reduzido de 39h até ter 10/11 06:00 (falta 6h)
+    for(let d=0;d<5;d++)lista.push([somaDias('2026-11-15',d,'12:00'),T]);   // semanais de 45h certas
+    for(let d=0;d<5;d++)lista.push([somaDias('2026-11-21',d,'18:00'),T]);
+    for(let d=0;d<3;d++)lista.push([somaDias('2026-11-28',d,'00:00'),T]);
+    lista.push(['2026-12-02T12:00:00Z',T]);                                   // 51h = 45h + 6h, acaba qua 02/12 (prazo: dom 06/12)
+    const R=carrega({dias:deTurnos(lista)});
+    const r=R.rests.filter(x=>x.status==='SEMANAL REDUZIDO');
+    return [[r.length===1,'1 semanal reduzido',R.rests.map(x=>x.status)],[r[0]&&r[0].comp==='COMPENSADO','compensado dentro do prazo (06/12)',r[0]],
+      [!tem(R,'comp').length,'sem infração de compensação',tem(R,'comp')]];
   });
 
   g.correrCenarios=async function(filtro){

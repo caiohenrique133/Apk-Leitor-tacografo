@@ -1565,8 +1565,9 @@ function rebuild(){
   for(let a=0;a<RESTS.length;a++){
     const r=RESTS[a];
     if(r.status!=='SEMANAL REDUZIDO')continue;
-    // prazo: fim da 3.ª semana a seguir à semana do descanso reduzido (domingo 24:00 UTC)
-    const d0=Math.floor(L(r.fim)/1440),dow0=(new Date(d0*86400000).getUTCDay()+6)%7;
+    // prazo: fim da 3.ª semana a seguir à semana do descanso reduzido (domingo 24:00 UTC). Um semanal que fica entre duas
+    // semanas conta só na semana em que ACABA (art. 8.º/9, decisão do dono) — r.ini é o fim do descanso, como em paresSemanais()
+    const d0=Math.floor(L(r.ini)/1440),dow0=(new Date(d0*86400000).getUTCDay()+6)%7;
     const dl=(d0-dow0+28)*1440; let need=r.falta;
     // a compensação é gozada «de uma só vez» (en bloc), agarrada a outro descanso de pelo menos 9h:
     // tem de caber inteira no excedente de UM descanso
