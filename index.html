@@ -1359,7 +1359,8 @@ function rebuild(){
       r.h144=lastWkEnd!=null?(r.fim-lastWkEnd):null;lastWkEnd=r.fim+r.dur*0}
     if(r.weekly)lastWkEnd=r.ini; // fim do descanso semanal = início do turno seguinte
   }
-  // compensação art. 8.º/6 (alocação do excedente dos descansos seguintes, mais antigo primeiro)
+  // compensação art. 8.º/6 e 8.º/7: a falta tem de ser gozada DE UMA SÓ VEZ, colada a um único descanso seguinte
+  // (o mais antigo que tenha excedente suficiente); bocados de vários descansos não se somam
   // excedente que pode compensar: acima de 45h num semanal regular, acima de 11h num descanso diário (um semanal reduzido não tem excedente)
   const surplus=RESTS.map(r=>r.dur>=45*60?r.dur-45*60:(r.dur>=24*60?0:(r.dur>=11*60?r.dur-11*60:0))).slice();
   for(let a=0;a<RESTS.length;a++){
@@ -1370,7 +1371,7 @@ function rebuild(){
     const dl=(d0-dow0+28)*1440; let need=r.falta;
     for(let b=a+1;b<RESTS.length&&need>0;b++){
       if(RESTS[b].ini>dl)break;
-      const use=Math.min(need,surplus[b]);need-=use;surplus[b]-=use;
+      if(surplus[b]>=need){surplus[b]-=need;need=0}
     }
     const dld=new Date((dl-1440)*60000);
     r.comp=need<=0?'COMPENSADO':('COMPENSAR '+hm(r.falta)+' ATÉ '+dPT(dISO(dld)));
