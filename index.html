@@ -1425,7 +1425,10 @@ function rebuild(){
     // média 4 meses (17 semanas a terminar nesta)
     // semanas com férias, licenças ou baixas contam (7 − dias ausentes) ÷ 7 de semana
     w.aus=ausNaSemana(w.k,AUSM,TRAB);
-    let s=0,n=0;for(let p=Math.max(0,ix-16);p<=ix;p++){s+=WEEKS[p].trab;n+=(7-(WEEKS[p].aus??ausNaSemana(WEEKS[p].k,AUSM,TRAB)))/7}
+    // só as semanas de CALENDÁRIO dentro das 17 (WEEKS não tem as semanas sem atividade nenhuma: não podem puxar semanas
+    // com mais de 4 meses — Diretiva 2002/15/CE art. 4.º a): média «num período de quatro meses»)
+    let s=0,n=0;for(let p=Math.max(0,ix-16);p<=ix;p++){if(Date.parse(w.k)-Date.parse(WEEKS[p].k)>=17*7*86400000)continue;
+      s+=WEEKS[p].trab;n+=(7-(WEEKS[p].aus??ausNaSemana(WEEKS[p].k,AUSM,TRAB)))/7}
     w.m4=n>0?s/n:0;
     // bissemanal = acumulado do período em curso (reinicia após descanso ≥ 45h)
     const lr=w.rows[w.rows.length-1]||(ix?{bi:WEEKS[ix-1].biIdx,biT:WEEKS[ix-1].bis,biC:WEEKS[ix-1].bisC}:{bi:0,biT:0,biC:0});
