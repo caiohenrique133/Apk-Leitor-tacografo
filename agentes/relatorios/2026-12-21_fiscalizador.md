@@ -1,0 +1,63 @@
+# Fiscalizador e Juiz — segunda-feira, 21/12/2026
+
+Agentes do dia: **Agente Técnico** (erros de cálculo) e **Agente de Mercado** (concorrentes e novidades).
+O ramo `agentes-diario` já estava em dia com `main` (f029fd4): não houve nada para juntar de `main`.
+
+## Fiscalizador
+
+### Agente Técnico (`tecnico-2026-12-21`, 5 commits)
+Li os diffs dos dois commits de correção:
+- `a6ec0af`: a compensação de um semanal reduzido passa a ter de vir **de uma só vez**, de um único descanso com excedente suficiente. Antes somava bocados de vários descansos (8 h + 8 h davam "COMPENSADO"). Está de acordo com o art. 8.º/6 do Reg. (CE) 561/2006 ("de uma só vez") e com o art. 8.º/7 (colada a outro descanso de pelo menos 9 h).
+- `b9c0b1a`: um descanso de menos de 9 h deixa de contar como "reduzido" para o máximo de 3 (art. 8.º/4). Está de acordo com o art. 4.º g): reduzido é de 9 h a menos de 11 h. O descanso de menos de 9 h continua a dar a sua infração própria.
+- `4eabd2f` (motor de regras): `motorRegras()` decide 13 regras, com limites em `LIM` e citações em `REGRA_LB`. Confirmei que **não mexe nas decisões do dono**: o limite de 90 h continua a usar só `w.cond2` (condução); a bissemanal atual e a hora UTC não foram tocadas. O `LIMB` retirado de `buildAlerts()` não era usado nessa função (continua usado em `rebuild()` e no ecrã da bissemanal).
+- `e22dd1f`: `tests/navegador.cjs` aceita `PORT` e corre também com 3 semanas de dados sintéticos.
+
+**Controlo (repetido por mim):** os testes novos de `tests/regras.test.mjs`, corridos contra o `index.html` de antes (414b328):
+```
+not ok 1 - Compensação: dois bocados de 8h não compensam 15h em falta (tem de ser de uma só vez)
+ok 2 - Compensação: um semanal de 60h (15h a mais) compensa de uma só vez
+ok 3 - Compensação: o mesmo descanso longo pode compensar dois semanais reduzidos se chegar para os dois
+not ok 4 - Reduzidos: um descanso de menos de 9h não conta como «reduzido» (máx. 3 entre semanais)
+ok 5 - Reduzidos: o 4.º reduzido a sério continua a dar infração
+ok 6 - Reduzidos: o semanal volta a pôr a contagem a zero
+# pass 4
+# fail 2
+```
+Os dois testes que provam os erros falham antes e passam depois. Certo.
+
+Reparo: a fonte legal não foi o EUR-Lex (não abriu), mas uma cópia consolidada da ANTRAM, que não é oficial. O texto que o agente cita está certo; mesmo assim, deve ser confirmado no EUR-Lex quando abrir.
+Reparo: `tests/motor.test.mjs` usa `git show b9c0b1a:index.html`. Se o pull request for juntado com "squash", este commit continua no ramo e o teste funciona; se o histórico for reescrito, o teste parte.
+
+### Agente de Mercado (`mercado-2026-12-21`, 1 commit)
+Só relatório, sem código (como pedido). Abri duas das fontes citadas:
+- Tachogram (https://tachogram.com/en/app): os preços (3,99 / 3,29 / 2,99 € por mês), os 14 dias grátis e o "tempo de condução restante" **batem certo**.
+- Cuatrecasas sobre o DL 84/2026 (https://www.cuatrecasas.com/pt/portugal/laboral-1/art/novo-regime-materia-social-transporte-rodoviario): a entrada em vigor a 12/07/2026, as 60 h por semana, a média de 48 h e o limite de 10 h no trabalho noturno **batem certo**. A página diz só que "foram revogados os regimes avulsos", sem os listar, tal como o agente escreveu.
+
+### Testes repetidos no ramo `agentes-diario` depois de juntar os dois ramos
+```
+node --test tests/*.test.mjs   → # tests 15 · # pass 15 · # fail 0
+tests/navegador.cjs (porta 8123):
+  separadores percorridos: 14 | parseDDD G2 no navegador: {"gen":2,"ign":[1315],"AID_G2":"ff 53 4d 52 44 54"}
+  com dados sintéticos: {"turnos":20,"infracoes":104,"tipos":"144,2sem,bis,comp,cond,cont,ext,m4,noite,red,rep,sem,trab","alertas":116}
+  erros: nenhum   (saída 0)
+npm ci --prefix tools && node tools/build.mjs → dist/ pronto · index.html 267 KB → 423 KB (saída 0)
+```
+A app voltou a tentar abrir `cdn.jsdelivr.net` (bloqueado neste ambiente). Não dá erro, mas continua a depender de um CDN: é trabalho para o Agente Offline (terça).
+
+**Nenhum commit rejeitado.**
+
+## Juiz
+| Agente | Nota | Motivo |
+|---|---|---|
+| Técnico | 8 | Dois erros reais corrigidos (compensação aos bocados; descansos < 9 h contados como reduzidos), com testes que falham antes e passam depois. 1.º passo do motor de regras com prova de que o resultado é igual. Desconto: fonte legal não oficial (EUR-Lex não abriu) e teste dependente de um hash de commit. |
+| Mercado | 7 | Tabela útil de 11 concorrentes e novidades G2V2/ligeiros/DL 84/2026 com links; as duas fontes conferidas estão certas. 5 funcionalidades priorizadas. Desconto: várias páginas vieram de cópias guardadas e a lista do que a app já tem foi feita só por pesquisa de palavras. |
+
+## Perguntas para o dono
+1. A sobra de um descanso diário que pode compensar um semanal reduzido conta acima de 11 h (como hoje) ou acima de 9 h?
+2. Um descanso semanal que fica entre duas semanas conta hoje nos dois pares de semanas; o art. 8.º/9 diz "mas não em ambas". Qual das semanas deve ficar com ele?
+3. Das funcionalidades sugeridas pelo Mercado, qual quer primeiro? A sugestão n.º 1 é o "tempo de condução restante" (hoje, semana, duas semanas).
+
+## Pendente
+- Confirmar no EUR-Lex o texto do art. 8.º/6 e 8.º/7.
+- Trazer para o motor de regras os avisos LEVE, as regras de `infNovas()` e o checklist de `fisc()`.
+- Citações ao DL 237/2007 no trabalho noturno (`infNovas()` e comentário de `NOITE_LEGAL`): para o Agente de Legislação (quinta).

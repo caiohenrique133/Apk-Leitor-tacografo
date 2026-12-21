@@ -13,9 +13,12 @@ Regra: um agente com média abaixo de 5 em 3 execuções seguidas é eliminado e
 | 2026-12-19 | Técnico (cartões G2) | 7 | Os .ddd com blocos G2 passam a ser aceites e o leitor deteta cartões G2. 7 testes automáticos, incluindo um de regressão G1; o Fiscalizador confirmou-os. Avanço limitado: os FIDs e tamanhos G2 ficaram por confirmar porque o EUR-Lex estava inacessível. Disse-o com honestidade. |
 | 2026-12-19 | Jurídico | 8 | Ecrã de Política de Privacidade, Termos e Licenças (licenças verificadas) e aviso "não é documento oficial" no Dossier e nas impressões. As afirmações foram conferidas com o código e estão certas, exceto uma pequena imprecisão (fotos copiadas no Android). Testado no Playwright. Custo baixo. |
 | 2026-12-20 | — (domingo) | — | Sem agentes: só o balanço semanal (ver `relatorios/2026-12-20_balanco-semanal.md`). Os testes foram repetidos (7/7, 14 abas sem erros, build OK). Nenhum commit rejeitado. |
+| 2026-12-21 | Técnico (erros de cálculo) | 8 | Corrigiu dois erros reais nos descansos (compensação aos bocados; descansos < 9 h contados como reduzidos), com testes que falham antes e passam depois (confirmado pelo Fiscalizador). 1.º passo do motor de regras com prova de resultado igual. Desconto: fonte legal não oficial (EUR-Lex não abriu); teste dependente de hash de commit. |
+| 2026-12-21 | Mercado | 7 | 11 concorrentes e novidades G2V2/ligeiros/DL 84/2026 com links; duas fontes conferidas pelo Fiscalizador e certas. 5 funcionalidades priorizadas. Desconto: páginas de cópias guardadas; lista do que a app já tem feita só por pesquisa de palavras. |
 
 ## Médias
 | Agente | Execuções | Média |
 |---|---|---|
-| Técnico | 1 | 7,0 |
+| Técnico | 2 | 7,5 |
 | Jurídico | 1 | 8,0 |
+| Mercado | 1 | 7,0 |
