@@ -8,7 +8,7 @@ const DECL=['const ACTN=','const DIAS=','const REST_TH=','const pad=','const hm=
   'function condContinua(','function paresSemanais(','function buildAlerts(','const GRAU=','function fimDescanso(',
   'function trabJanela(','const segSoma=','const NOITE_LEGAL=','function ptOff(','function segNoturno(',
   'function infNovas(','function infracoes('];
-const OPC=['const LIM=','const REGRA_LB=','function motorRegras(']; // só existem depois de juntar as regras num motor
+const OPC=['const LIM=','const REGRA_LB=','function motorRegras(','function kpi(','function lei84(']; // só existem depois de juntar as regras num motor
 
 // texto de uma declaração de topo: da linha onde começa até à próxima declaração de topo
 // (linha que começa por function/async function/const/let/var, comentário ou </script>)
@@ -24,7 +24,8 @@ export function preparaMotor(src){
 SEGS=[],PLACES=[],ULTREG=0,UNK=[],REINT=[],SHIFTS=[],ROWS=[],RESTS=[],BIPER=[],DIAS_TRAB=new Set(),WEEKS=[],MONTHS={};
 const render=()=>{};const C=()=>({});const parseHM=()=>0;
 ${partes.join('\n')}
-globalThis.__corre=(raw)=>{RAW=raw;rebuild();return {ROWS,RESTS,WEEKS,alertas:buildAlerts(),infracoes:infracoes()}};`;
+globalThis.__corre=(raw,ecra)=>{RAW=raw;rebuild();return {ROWS,RESTS,WEEKS,BIPER,alertas:buildAlerts(),infracoes:infracoes(),
+  html:ecra&&typeof globalThis[ecra]==='function'?globalThis[ecra]():null}};`;
 }
 
 // plano: lista de [duração em minutos, atividade] a partir de t0 (minutos UTC desde 1970)
@@ -35,8 +36,8 @@ export function rawDe(plano,t0,dl){
   return [{days:[{ts:t0*60,dist:0,ch}],vehicles:[],controls:[],events:[],faults:[],places:[],dl}];
 }
 
-export function corre(src,plano,t0,dl){ // dl: data da última descarga (segundos), opcional
+export function corre(src,plano,t0,dl,ecra){ // dl: data da última descarga (segundos), opcional; ecra: ex. 'lei84' devolve o HTML desse ecrã
   const ctx=vm.createContext({console});
   vm.runInContext(preparaMotor(src),ctx);
-  return JSON.parse(JSON.stringify(ctx.__corre(rawDe(plano,t0,dl))));
+  return JSON.parse(JSON.stringify(ctx.__corre(rawDe(plano,t0,dl),ecra)));
 }

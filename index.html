@@ -1366,8 +1366,9 @@ function rebuild(){
   for(let a=0;a<RESTS.length;a++){
     const r=RESTS[a];
     if(r.status!=='SEMANAL REDUZIDO')continue;
-    // prazo: fim da 3.ª semana a seguir à semana do descanso reduzido (domingo 24:00 UTC)
-    const d0=Math.floor(L(r.fim)/1440),dow0=(new Date(d0*86400000).getUTCDay()+6)%7;
+    // prazo: fim da 3.ª semana a seguir à semana do descanso reduzido (domingo 24:00 UTC). Um semanal que fica entre duas
+    // semanas conta só na semana em que ACABA (art. 8.º/9, decisão do dono) — r.ini é o fim do descanso, como em paresSemanais()
+    const d0=Math.floor(L(r.ini)/1440),dow0=(new Date(d0*86400000).getUTCDay()+6)%7;
     const dl=(d0-dow0+28)*1440; let need=r.falta;
     for(let b=a+1;b<RESTS.length&&need>0;b++){
       if(RESTS[b].ini>dl)break;
@@ -1425,7 +1426,10 @@ function rebuild(){
     // média 4 meses (17 semanas a terminar nesta)
     // semanas com férias, licenças ou baixas contam (7 − dias ausentes) ÷ 7 de semana
     w.aus=ausNaSemana(w.k,AUSM,TRAB);
-    let s=0,n=0;for(let p=Math.max(0,ix-16);p<=ix;p++){s+=WEEKS[p].trab;n+=(7-(WEEKS[p].aus??ausNaSemana(WEEKS[p].k,AUSM,TRAB)))/7}
+    // só as semanas de CALENDÁRIO dentro das 17 (WEEKS não tem as semanas sem atividade nenhuma: não podem puxar semanas
+    // com mais de 4 meses — Diretiva 2002/15/CE art. 4.º a): média «num período de quatro meses»)
+    let s=0,n=0;for(let p=Math.max(0,ix-16);p<=ix;p++){if(Date.parse(w.k)-Date.parse(WEEKS[p].k)>=17*7*86400000)continue;
+      s+=WEEKS[p].trab;n+=(7-(WEEKS[p].aus??ausNaSemana(WEEKS[p].k,AUSM,TRAB)))/7}
     w.m4=n>0?s/n:0;
     // bissemanal = acumulado do período em curso (reinicia após descanso ≥ 45h)
     const lr=w.rows[w.rows.length-1]||(ix?{bi:WEEKS[ix-1].biIdx,biT:WEEKS[ix-1].bis,biC:WEEKS[ix-1].bisC}:{bi:0,biT:0,biC:0});
@@ -2481,7 +2485,9 @@ function lei84(){
   const pct=Math.min(cur.trab/(60*60)*100,100);
   const LIMB=S.bisLim||45*60;
   const pa=BIPER.length?BIPER[BIPER.length-1]:null;          // período bissemanal em curso
-  const pctB=pa?Math.min(pa.cond/(90*60)*100,100):0;
+  // limite legal das 90 h: condução em duas semanas FIXAS seguidas (art. 6.º/3) — semana anterior + semana atual.
+  // O período «entre descansos ≥ 45h» (BIPER) é só informativo: não serve para a margem nem para a barra.
+  const marg90=90*60-cur.cond2,pctB=Math.max(0,Math.min(cur.cond2/(90*60)*100,100));
   const rows=WEEKS.map(w=>`<tr><td>${dPT(w.k)}</td><td>${dPT(w.kEnd)}</td><td class="t">${w.diasT}</td>
     <td class="t"><b>${hm(w.trab)}</b><div class="bar ${w.trab>60*60?'bad':w.trab>=48*60?'warn':''}" style="margin-top:3px;width:90px"><i style="width:${Math.min(w.trab/(60*60)*100,100)}%"></i></div></td>
     <td class="t">${hm(w.jorn)}</td><td class="t">${hm(w.m4)}</td><td class="t">${hm(w.margem)}</td>
@@ -2506,8 +2512,8 @@ function lei84(){
     ${kpi('Margem até 60h',hm(cur.margem),cur.margem<5*60?'bad':cur.margem<12*60?'warn':'ok')}
     ${kpi('Bissemanal atual',hm(cur.tot2),'',dPT(cur.k2).slice(0,5)+'–'+dPT(cur.kEnd).slice(0,5)+' · Cond '+hm(cur.cond2)+' + OT '+hm(cur.ot2)+' + Disp '+hm(cur.disp2))}
     ${kpi('Condução 2 semanas (lei)',hm(cur.cond2),cur.cond2>90*60?'bad':cur.cond2>=0.8*90*60?'warn':'ok','semana anterior + atual · limite 90h')}
-    ${kpi('Condução na bissemanal',pa?hm(pa.cond):'—',pa&&pa.cond>90*60?'warn':'','entre descansos ≥ '+hm(LIMB))}
-    ${kpi('Margem até 90h',pa?hm(pa.margem):'—',pa&&pa.margem<0?'bad':pa&&pa.margem<10*60?'warn':'ok')}
+    ${kpi('Condução na bissemanal',pa?hm(pa.cond):'—','','entre descansos ≥ '+hm(LIMB)+' · informativo (não é o limite legal)')}
+    ${kpi('Margem até 90h',hm(marg90),marg90<0?'bad':marg90<10*60?'warn':'ok','condução: semana anterior + atual (art. 6.º/3)')}
     ${kpi('Dias trabalhados (2 semanas)',cur.diasT2+' dias',cur.diasT2>12?'warn':'',dPT(cur.k2).slice(0,5)+'–'+dPT(cur.kEnd).slice(0,5)+' · esta semana '+cur.diasT)}
     ${kpi('Dias na bissemanal',pa?pa.diasTrab+' / '+pa.span:'—',pa&&pa.span>14?'warn':'',pa?'trabalhados / corridos · '+pa.dias+' turno'+(pa.dias===1?'':'s'):'')}
     ${kpi('Média 4 meses',hm(cur.m4),cur.m4>48*60?'bad':cur.m4>0.8*48*60?'warn':'ok','limite 48h')}
@@ -2515,9 +2521,10 @@ function lei84(){
     ${kpi('Pior semana',hm(worst.trab),'',dPT(worst.k))}</div>
   <div class="card"><div class="note" style="margin-bottom:6px">Progresso da semana atual até às 60h ${pct>=80?'<span class="tag warn">≥ 80% — atenção</span>':''}</div>
   <div class="bar ${pct>=100?'bad':pct>=80?'warn':''}"><i style="width:${pct}%"></i></div>
-  <div class="note" style="margin:10px 0 6px">Progresso da bissemanal em curso até às 90h de condução ${pctB>=80?'<span class="tag warn">≥ 80% — atenção</span>':''}</div>
+  <div class="note" style="margin:10px 0 6px">Progresso das duas semanas (anterior + atual) até às 90h de condução ${pctB>=80?'<span class="tag warn">≥ 80% — atenção</span>':''}</div>
   <div class="bar ${pctB>=100?'bad':pctB>=80?'warn':''}"><i style="width:${pctB}%"></i></div></div>
   <h2>Períodos bissemanais — entre descansos ≥ ${hm(LIMB)}</h2>
+  <div class="note">Informativo. O limite legal de 90 h de condução conta-se em cada duas semanas fixas seguidas (segunda a domingo), como no quadro acima (Reg. (CE) 561/2006, art. 6.º/3).</div>
   <div class="row noprint"><label class="note">Descanso que fecha a bissemanal:</label>
     <select id="bisLim"><option value="2700" ${LIMB===2700?'selected':''}>≥ 45:00</option><option value="2701" ${LIMB===2701?'selected':''}>&gt; 45:00 (45:01)</option></select></div>
   <div class="tw"><table><tr><th>#</th><th>Início</th><th>Fim</th><th>Dias trabalhados</th><th>Turnos</th><th>Dias corridos</th><th>Condução</th><th>Margem 90h</th><th>Trabalho</th><th>Jornada</th><th>Fechado por</th><th>Estado</th></tr>${prows}</table></div>
@@ -2975,8 +2982,8 @@ function rjPeriodo(R){return R.mes?'Mês de '+dPT(R.mes+'-01').slice(3):dPT(R.in
 function rjIdLinha(R){const I=rjIdent();return [I.nome&&'Condutor: '+I.nome,I.cartao&&'Cartão: '+I.cartao,I.empresa,I.matricula&&'Matrícula: '+I.matricula,'Período: '+rjPeriodo(R)].filter(Boolean)}
 const RJ_SUB='Soma toda a jornada (Início ao Fim) e os seus componentes: Condução + Outros Trabalhos + Disponibilidade + Espera Doc. + Pausa. Semana = segunda a domingo.';
 const RJ_NOTA='Nota: a coluna Acumulado soma a jornada total desde a primeira semana do relatório. Fonte de dados: registos do cartão de condutor e dias inseridos à mão (Condução, Outros Trabalhos, Disponibilidade, Espera Doc., Pausa e Jornada).';
-const DL_SUB='Limites do art. 21.º do DL 84/2026: máx. 60h de trabalho por semana e média de 48h num período de 4 meses (≈17 semanas). Tempo de trabalho = Condução + Outros Trabalhos (a disponibilidade não conta). Semana = segunda 00:00 a domingo 24:00 (UTC). BISSEMANAL: a contagem reinicia sempre que existe um descanso igual ou superior ao limiar definido na app (por defeito 45h) — esse descanso fecha o período anterior e o novo começa no turno seguinte. As colunas bissemanais mostram o acumulado do período em curso até ao fim dessa semana. Limite de condução na bissemanal: 90h (Reg. 561/2006, art. 6.º/3).';
-const DL_NOTA='Nota: os limites de 60h e média de 48h (4 meses) vêm do artigo 21.º do DL 84/2026. Colunas bissemanais: condução acumulada no período bissemanal em curso — limite de 90h (Reg. 561/2006); a partir de 112h30 aplica-se o agravamento de 20% das coimas (art. 39.º, n.º 2 do DL 84/2026). Fonte de dados: folha DADOS.';
+const DL_SUB='Limites do art. 21.º do DL 84/2026: máx. 60h de trabalho por semana e média de 48h num período de 4 meses (≈17 semanas). Tempo de trabalho = Condução + Outros Trabalhos (a disponibilidade não conta). Semana = segunda 00:00 a domingo 24:00 (UTC). LIMITE DAS 90H: condução em cada duas semanas fixas seguidas (semana anterior + esta, segunda a domingo) — Reg. 561/2006, art. 6.º/3; a margem e o estado das 90h usam esta conta. A coluna «Condução entre descansos ≥ 45h» é só informativa: reinicia sempre que existe um descanso igual ou superior ao limiar definido na app (por defeito 45h).';
+const DL_NOTA='Nota: os limites de 60h e média de 48h (4 meses) vêm do artigo 21.º do DL 84/2026. Limite de 90h: condução em duas semanas fixas seguidas (Reg. 561/2006, art. 6.º/3); a partir de 112h30 aplica-se o agravamento de 20% das coimas (art. 39.º, n.º 2 do DL 84/2026). Fonte de dados: folha DADOS.';
 const DS_SUB='Descanso calculado pela LÓGICA DAS 24 HORAS (Reg. 561/2006, art. 8.º/2): o período de 24h começa no início do turno e o descanso diário tem de estar COMPLETO dentro dessas 24 horas — jornada até 13h: DIÁRIO REGULAR · de 13h a 15h: DIÁRIO REDUZIDO (máx. 3 entre dois descansos semanais, art. 8.º/4) · acima de 15h: INFRAÇÃO. A coluna "Dentro das 24h" é a que decide. Fracionado (art. 4.º, al. g): 3h seguidas de pausa no turno + 9h a seguir valem como regular. Semanais: ≥24h REDUZIDO · ≥45h REGULAR; as horas em falta até 45h compensam-se até ao fim da 3.ª semana seguinte (art. 8.º/6).';
 const EX_SUB='Dias marcados como Extra nos Registos e dias trabalhados a sábado, domingo ou feriado. Valores e estado de pagamento lançados na aba Extras da app.';
 /* nota da folha DESCANSOS (mesma lógica da coluna Nota do Excel) */
@@ -3017,14 +3024,14 @@ function rjFolhas(R){
   const bisAt=uw?BIPER[uw.biIdx]:null;
   F.dl84={titulo:'CONTROLO DL 84/2026 — TEMPO DE TRABALHO SEMANAL',sub:DL_SUB,nota:DL_NOTA,
     kpis:uw?[['Última semana '+dPT(uw.k).slice(0,5)+'–'+dPT(uw.kEnd).slice(0,5)+' (Cond+OT)',uw.trab,'h'],['Margem até 60h (última semana)',Math.max(0,60*60-uw.trab),'h'],
-      ['Bissemanal atual (2 semanas, Cond+OT+Disp)',uw.tot2,'h'],['Margem até 90h (condução na bissemanal)',Math.max(0,90*60-uw.bisC),'h'],
+      ['Bissemanal atual (2 semanas, Cond+OT+Disp)',uw.tot2,'h'],['Margem até 90h (condução, semana anterior + esta)',Math.max(0,90*60-uw.cond2),'h'],
       ['Semanas em alerta (55h–60h)',W.filter(w=>w.trab>55*60&&w.trab<=60*60).length,'n'],['Média 4 meses (última semana)',uw.m4,'h'],
       ['Semanas acima de 60h',W.filter(w=>w.trab>60*60).length,'n'],['Pior semana (h trabalho)',Math.max(...W.map(w=>w.trab)),'h'],
-      ['Condução na bissemanal atual (limite 90h)',bisAt?bisAt.cond:uw.bisC,'h']]:[],
+      ['Condução entre descansos ≥ 45h (informativo)',bisAt?bisAt.cond:uw.bisC,'h']]:[],
     seccao:'TABELA SEMANAL — MÉDIA E LIMITES (DL 84/2026, art. 21.º)',
-    cab:['Semana (início)','Semana (fim)','Dias','Trabalho (h)','Jornada total (h)','Média 4 meses (h)','Margem p/ 60h','Estado semana','Estado média 4 meses','Limite 60h','Ref. 48h','Condução (h)','Bissemanal (2 semanas, Cond+OT+Disp)','Condução acum. na bissemanal','Margem p/ 90h (condução)','Estado bissemanal (condução)','N.º da bissemanal'],
+    cab:['Semana (início)','Semana (fim)','Dias','Trabalho (h)','Jornada total (h)','Média 4 meses (h)','Margem p/ 60h','Estado semana','Estado média 4 meses','Limite 60h','Ref. 48h','Condução (h)','Bissemanal (2 semanas, Cond+OT+Disp)','Condução entre descansos ≥ 45h (informativo)','Margem p/ 90h (condução, 2 semanas fixas)','Estado 90h (condução, 2 semanas fixas)','N.º da bissemanal'],
     tipos:['d','d','n','hb','h','h','h','e','e','h','h','h','h','h','h','e','n'],
-    linhas:W.map(w=>({v:[w.k,w.kEnd,w.dias,w.trab,w.jorn,w.m4,Math.max(0,60*60-w.trab),estSem(w.trab),w.m4>48*60?'MÉDIA > 48h':'OK',60*60,48*60,w.cond,w.tot2,w.bisC,Math.max(0,90*60-w.bisC),estBis(w.bisC),(w.biIdx??0)+1]}))};
+    linhas:W.map(w=>({v:[w.k,w.kEnd,w.dias,w.trab,w.jorn,w.m4,Math.max(0,60*60-w.trab),estSem(w.trab),w.m4>48*60?'MÉDIA > 48h':'OK',60*60,48*60,w.cond,w.tot2,w.bisC,Math.max(0,90*60-w.cond2),estBis(w.cond2),(w.biIdx??0)+1]}))};
   // DESCANSOS
   const D=R.desc, ult=D.length?D[D.length-1].r:null;
   F.desc={titulo:'DESCANSOS — INTERVALO ENTRE O FIM E O INÍCIO DO TURNO SEGUINTE',sub:DS_SUB,
