@@ -7,3 +7,5 @@
 5. Nada é publicado no Vercel (produção, ramo main) sem autorização expressa do dono. Os agentes trabalham em ramos próprios; a beta é o ramo `beta`.
 6. Ordem de trabalho: implementação → design → fiscalizador → juiz. Quem junta os ramos não é quem os verifica.
 7. Sem dados pessoais reais nos testes, prints ou relatórios.
+8. Compensação de um semanal reduzido: a sobra de um descanso diário só conta acima das 11 h (decisão de 21/12/2026).
+9. Um descanso semanal que fica entre duas semanas conta só na semana em que acaba (art. 8.º/9; decisão de 21/12/2026).

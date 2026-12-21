@@ -245,6 +245,30 @@
     return [[t.length&&t.every(x=>/\.[01]$/.test(x)),'só blocos G1',t],[ROWS.length===1,'atividades carregadas',ROWS.length],[!L.log.some(x=>/Falhou/.test(x)),'sem erros',L.log.slice(-3)]];
   });
 
+  // dias a partir de uma sequência de [duração em minutos, atividade] que começa em t0 (ISO UTC); termina em descanso
+  const porDias=(t0,seq)=>{let t=Date.parse(t0);const ev=[];for(const [d,a] of seq){ev.push([t,a]);t+=d*60000}ev.push([t,0]);
+    const D=new Map(),dia=x=>new Date(x).toISOString().slice(0,10);
+    for(const [x,a] of ev){const k=dia(x);if(!D.has(k))D.set(k,[]);D.get(k).push([Math.round((x-Date.parse(k+'T00:00:00Z'))/60000),a])}
+    const ini=dia(ev[0][0]),fim=dia(ev[ev.length-1][0]),out=[];
+    for(let x=Date.parse(ini+'T00:00:00Z');x<=Date.parse(fim+'T00:00:00Z')+86400000;x+=86400000){const k=dia(x);const m=D.get(k)||[];
+      if(k===ini&&(!m.length||m[0][0]!==0))m.unshift([0,0]);out.push({d:k,km:0,m})}
+    return out};
+  const turno=n=>[[240,3],[45,0],[180,3],[n-465,2]];
+  caso('descanso de menos de 9h não conta como «reduzido» (art. 4.º g e 8.º/4)',()=>{
+    const R=carrega({dias:porDias('2026-11-02T06:00:00Z',[...turno(780),[600,0],...turno(780),[600,0],...turno(780),[480,0],...turno(780),[600,0],...turno(780)])});
+    return [[R.rests.map(x=>x.status).join()==='DIÁRIO REDUZIDO,DIÁRIO REDUZIDO,INSUFICIENTE,DIÁRIO REDUZIDO','reduzido, reduzido, insuficiente, reduzido',R.rests.map(x=>x.status)],
+      [R.rests.map(x=>x.red).join()==='1,2,2,3','contagem de reduzidos 1,2,2,3',R.rests.map(x=>x.red)],
+      [!tem(R,'red').length,'sem infração «mais de 3 reduzidos»',tem(R,'red')],[tem(R,'rep').length>=1,'o descanso de 8h continua a ser infração',tem(R,'rep')]];
+  });
+  caso('semanal entre duas semanas conta só na semana em que acaba (art. 8.º/9, decisão do dono)',()=>{
+    const seq=[];const d=(n,x)=>{for(let i=0;i<n;i++){seq.push(...turno(540));if(i<n-1)seq.push([900,0])}seq.push([x,0])};
+    d(5,3780);d(3,2880);d(8,3240);d(5,3780);seq.push(...turno(540));
+    // semanais: 30/10→02/11, 04/11→06/11, 14/11→16/11 (começa na semana de 09/11, acaba na de 16/11), 20/11→23/11
+    const R=carrega({dias:porDias('2026-10-26T06:00:00Z',seq)});
+    const p=tem(R,'2sem');
+    return [[p.length===1&&p[0].ini==='2026-11-09T00:00','só as semanas 09/11–22/11 ficam com 1 semanal (infração)',p]];
+  });
+
   g.correrCenarios=async function(filtro){
     const out=[];
     for(const c of C){if(filtro&&!c.nome.includes(filtro))continue;

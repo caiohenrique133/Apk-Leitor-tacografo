@@ -1551,7 +1551,7 @@ function rebuild(){
     else if(r.trip&&r.dentro>=9*60){r.status='DIÁRIO REGULAR'} // art. 8.º/5: em tripulação o mínimo é 9h (derrogação do 8.º/2)
     else if(r.dentro>=9*60&&r.pausaMax>=3*60&&!r.est){r.status='DIÁRIO REGULAR';r.frac=true}
     else if(r.dentro>=9*60){r.status='DIÁRIO REDUZIDO';r.fracDuvida=r.est&&r.pausaMax>=3*60;red++}
-    else{r.status='INSUFICIENTE';red++}
+    else{r.status='INSUFICIENTE'} // menos de 9h não é «reduzido» (art. 4.º g): já é infração própria e não entra na contagem do art. 8.º/4
     r.cabe24=r.dentro>=(r.frac||r.trip?9*60:11*60)||r.weekly&&r.dentro>=11*60; // descanso regular dentro das 24h
     r.excede24=r.dentro<9*60;                  // nem um reduzido coube nas 24h
     r.red=red;r.max3=red<=3?'OK':'EXCEDIDO';
@@ -1751,8 +1751,11 @@ function paresSemanais(){
   const k0=seg(ROWS[0].st)+SEM,kFim=seg(ULTREG||ROWS[ROWS.length-1].en);
   for(let a=k0;a+2*SEM<=kFim;a+=SEM){   // só pares de semanas já terminadas
     const b=a+2*SEM;
-    const rs=W.filter(r=>L(r.fim)<b&&L(r.ini)>a);
-    if(rs.some(r=>Math.min(L(r.ini),b)-Math.max(L(r.fim),a)>=7*1440))continue; // férias/paragem longa
+    // art. 8.º/9: um semanal que fica entre duas semanas conta só numa. Decisão do dono: conta na semana em que ACABA
+    // (r.ini = fim do descanso = início do turno seguinte; r.fim = início do descanso)
+    const rs=W.filter(r=>L(r.ini)>=a&&L(r.ini)<b);
+    const sob=W.filter(r=>L(r.fim)<b&&L(r.ini)>a);
+    if(sob.some(r=>Math.min(L(r.ini),b)-Math.max(L(r.fim),a)>=7*1440))continue; // férias/paragem longa
     const reg=rs.filter(r=>r.dur>=45*60).length;
     if(rs.length>=2&&reg>=1)continue;
     if(rs.length>=2&&isentos.some(x=>rs.includes(x.a)&&rs.includes(x.b)))continue; // 2 reduzidos seguidos permitidos (transporte internacional)
