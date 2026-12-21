@@ -45,6 +45,12 @@ const ofusca=code=>JavaScriptObfuscator.obfuscate(code,{
 
 /* index.html */
 let html=fs.readFileSync(path.join(RAIZ,'index.html'),'utf8');
+/* versão no rodapé: tem de ser a mesma da barra lateral; a compilação (resumo do código) junta-se aqui */
+const verRod=(html.match(/<span id="appVersao">([^<]+)<\/span>/)||[])[1];
+const verLat=(html.match(/>v([^<·]+?) · dados neste aparelho</)||[])[1];
+if(!verRod)throw new Error('index.html: falta <span id="appVersao"> no rodapé');
+if(verRod!==verLat)throw new Error(`index.html: versão do rodapé (${verRod}) diferente da barra lateral (${verLat})`);
+html=html.replace('<span id="appCompilacao"></span>',`<span id="appCompilacao"> · compilação ${RESUMO}</span>`);
 const css=new CleanCSS({level:1});
 html=html.replace(/<style>([\s\S]*?)<\/style>/g,(_,c)=>'<style>'+css.minify(c).styles+'</style>');
 const blocos=[];
@@ -81,7 +87,7 @@ fs.copyFileSync(path.join(RAIZ,'manifest.json'),path.join(DIST,'manifest.json'))
 for(const d of PASTAS)for(const f of lista(d))fs.copyFileSync(path.join(RAIZ,d,f),path.join(DIST,d,f));
 
 /* versao.json: o que a app Android compara para saber se há ficheiros novos */
-const ver=(fs.readFileSync(path.join(RAIZ,'index.html'),'utf8').match(/>v(\d+\.\d+) · dados neste aparelho</)||[])[1]||'';
+const ver=verRod; // ex.: «5.3 beta» (antes a expressão não apanhava o « beta» e ficava vazia)
 const ficheiros={};
 for(const f of ['index.html','sw.js','manifest.json',...PASTAS.flatMap(d=>lista(d).map(f=>d+'/'+f))])ficheiros[f]=sha(fs.readFileSync(path.join(DIST,f)));
 fs.writeFileSync(path.join(DIST,'versao.json'),JSON.stringify({versao:ver,cache:CACHE,gerado:new Date().toISOString(),ficheiros},null,1));

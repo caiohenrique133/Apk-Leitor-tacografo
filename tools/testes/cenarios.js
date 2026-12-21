@@ -313,6 +313,12 @@
       [!!document.getElementById('lgLink'),'ligação no rodapé','']];
   });
 
+  caso('rodapé mostra a versão da app (a mesma da barra lateral)',()=>{
+    const v=document.getElementById('appVersao'),lat=(document.getElementById('estado').textContent.match(/^v(.+?) · /)||[])[1];
+    return [[v&&v.textContent==='5.3 beta','rodapé: Versão 5.3 beta',v&&v.textContent],[v&&v.textContent===lat,'igual à barra lateral',lat],
+      [/Versão 5\.3 beta/.test(document.querySelector('footer').textContent),'texto visível no rodapé',document.querySelector('footer').textContent]];
+  });
+
   g.correrCenarios=async function(filtro){
     const out=[];
     for(const c of C){if(filtro&&!c.nome.includes(filtro))continue;
