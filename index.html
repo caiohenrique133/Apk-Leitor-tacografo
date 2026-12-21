@@ -1493,8 +1493,11 @@ function paresSemanais(){
   const k0=seg(ROWS[0].st)+SEM,kFim=seg(ULTREG||ROWS[ROWS.length-1].en);
   for(let a=k0;a+2*SEM<=kFim;a+=SEM){   // só pares de semanas já terminadas
     const b=a+2*SEM;
-    const rs=W.filter(r=>L(r.fim)<b&&L(r.ini)>a);
-    if(rs.some(r=>Math.min(L(r.ini),b)-Math.max(L(r.fim),a)>=7*1440))continue; // férias/paragem longa
+    // art. 8.º/9: um semanal que fica entre duas semanas conta só numa. Decisão do dono: conta na semana em que ACABA
+    // (r.ini = fim do descanso = início do turno seguinte; r.fim = início do descanso)
+    const rs=W.filter(r=>L(r.ini)>=a&&L(r.ini)<b);
+    const sob=W.filter(r=>L(r.fim)<b&&L(r.ini)>a);
+    if(sob.some(r=>Math.min(L(r.ini),b)-Math.max(L(r.fim),a)>=7*1440))continue; // férias/paragem longa
     const reg=rs.filter(r=>r.dur>=45*60).length;
     if(rs.length>=2&&reg>=1)continue;
     const per=dPT(dISO(new Date(a*60000)))+' – '+dPT(dISO(new Date((b-1440)*60000)));

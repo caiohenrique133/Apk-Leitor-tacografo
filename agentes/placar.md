@@ -3,6 +3,13 @@
 Notas de 0 a 10 dadas pelo Juiz (utilidade, correção confirmada pelo Fiscalizador, testes, custo).
 Regra: um agente com média abaixo de 5 em 3 execuções seguidas é eliminado e o seu foco passa para o agente com melhor média.
 
+## Decisões do dono (o Fiscalizador rejeita commits que as contrariem)
+- Cálculos na hora UTC do cartão, exceto o trabalho noturno (hora de Portugal).
+- A "bissemanal atual" usa as duas semanas fixas com condução + outros trabalhos + disponibilidade.
+- O limite legal de 90 h é só da condução.
+- 21/12/2026: a sobra de um descanso diário que compensa um semanal reduzido conta **acima das 11 h**.
+- 21/12/2026: um descanso semanal que fica entre duas semanas conta **só na semana em que acaba** (art. 8.º/9).
+
 ## Agentes eliminados
 (nenhum)
 

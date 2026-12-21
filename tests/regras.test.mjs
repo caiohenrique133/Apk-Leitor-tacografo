@@ -72,3 +72,27 @@ test('Reduzidos: o semanal volta a pôr a contagem a zero', ()=>{
   const r=corre(SRC,p,T0);
   assert.deepEqual(r.RESTS.map(x=>x.red),[1,2,3,0,1]);
 });
+
+/* ---------- 3. semanal entre duas semanas conta só na semana em que acaba (art. 8.º/9, decisão do dono) ---------- */
+// Começa segunda 26/10/2026 06:00 UTC. Semanais: 30/10→02/11 (acaba na sem. de 02/11), 04/11→06/11 (dentro da sem. de 02/11),
+// 14/11→16/11 (começa na sem. de 09/11, acaba na de 16/11) e 20/11→23/11 (acaba na sem. de 23/11).
+const T0b=Date.UTC(2026,9,26,6)/60000;
+function cenarioEntreSemanas(){
+  const t=[]; const d=(n,x)=>{for(let i=0;i<n;i++)t.push(...turno(540),...R(900));t.pop();t.push(...R(x))};
+  d(5,3780);            // seg 26/10 a sex 30/10; semanal 63h até seg 02/11 06:00
+  d(3,2880);            // seg 02/11 a qua 04/11; semanal 48h até sex 06/11 15:00
+  d(8,3240);            // sex 06/11 a sex 13/11 (turnos às 15:00); semanal 54h de sáb 14/11 00:00 a seg 16/11 06:00
+  d(5,3780);            // seg 16/11 a sex 20/11; semanal 63h até seg 23/11 06:00
+  t.push(...turno(540));
+  return t;
+}
+test('Semanal entre duas semanas: conta só na semana em que acaba', ()=>{
+  const r=corre(SRC,cenarioEntreSemanas(),T0b);
+  const sem=r.RESTS.filter(x=>x.weekly).map(x=>x.dur);
+  assert.deepEqual(sem,[3780,2880,3240,3780],'há 4 semanais');
+  const pares=r.infracoes.filter(x=>x.k==='2sem');
+  // semanas 02/11–15/11: o de 30/10 (acaba a 02/11) e o de 04/11 contam; o de 14/11 já não (acaba a 16/11) → 2, sem infração
+  // semanas 09/11–22/11: só o de 14/11 conta (o de 20/11 acaba a 23/11) → 1 → infração
+  assert.equal(pares.length,1,JSON.stringify(pares.map(x=>x.det||x.tit)));
+  assert.equal(pares[0].ini,Date.UTC(2026,10,9)/60000);
+});

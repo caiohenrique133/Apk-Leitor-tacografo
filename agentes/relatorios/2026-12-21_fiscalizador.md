@@ -57,6 +57,11 @@ A app voltou a tentar abrir `cdn.jsdelivr.net` (bloqueado neste ambiente). Não 
 2. Um descanso semanal que fica entre duas semanas conta hoje nos dois pares de semanas; o art. 8.º/9 diz "mas não em ambas". Qual das semanas deve ficar com ele?
 3. Das funcionalidades sugeridas pelo Mercado, qual quer primeiro? A sugestão n.º 1 é o "tempo de condução restante" (hoje, semana, duas semanas).
 
+## Respostas do dono (21/12/2026)
+1. A sobra conta acima das 11 h: é o que a app já faz, não houve nada a mudar.
+2. O semanal entre duas semanas conta só na semana em que acaba. Aplicado em `paresSemanais()`, com o teste 16 de `tests/regras.test.mjs`. O teste falha com o código de antes e passa com o novo. Depois da mudança: 16 de 16 testes passam, 14 abas sem erros e o build corre.
+3. A funcionalidade a fazer primeiro ficou por decidir.
+
 ## Pendente
 - Confirmar no EUR-Lex o texto do art. 8.º/6 e 8.º/7.
 - Trazer para o motor de regras os avisos LEVE, as regras de `infNovas()` e o checklist de `fisc()`.
