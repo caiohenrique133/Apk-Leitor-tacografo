@@ -8,7 +8,7 @@ const DECL=['const ACTN=','const DIAS=','const REST_TH=','const pad=','const hm=
   'function condContinua(','function paresSemanais(','function buildAlerts(','const GRAU=','function fimDescanso(',
   'function trabJanela(','const segSoma=','const NOITE_LEGAL=','function ptOff(','function segNoturno(',
   'function infNovas(','function infracoes('];
-const OPC=['const LIM=','function motorRegras(']; // só existem depois de juntar as regras num motor
+const OPC=['const LIM=','const REGRA_LB=','function motorRegras(']; // só existem depois de juntar as regras num motor
 
 // texto de uma declaração de topo: da linha onde começa até à próxima declaração de topo
 // (linha que começa por function/async function/const/let/var, comentário ou </script>)
@@ -28,15 +28,15 @@ globalThis.__corre=(raw)=>{RAW=raw;rebuild();return {ROWS,RESTS,WEEKS,alertas:bu
 }
 
 // plano: lista de [duração em minutos, atividade] a partir de t0 (minutos UTC desde 1970)
-export function rawDe(plano,t0){
+export function rawDe(plano,t0,dl){
   const ch=[];let t=t0;
   for(const [d,a] of plano){ch.push({t,a,ins:true,kn:true});t+=d}
   ch.push({t,a:0,ins:true,kn:true});
-  return [{days:[{ts:t0*60,dist:0,ch}],vehicles:[],controls:[],events:[],faults:[],places:[]}];
+  return [{days:[{ts:t0*60,dist:0,ch}],vehicles:[],controls:[],events:[],faults:[],places:[],dl}];
 }
 
-export function corre(src,plano,t0){
+export function corre(src,plano,t0,dl){ // dl: data da última descarga (segundos), opcional
   const ctx=vm.createContext({console});
   vm.runInContext(preparaMotor(src),ctx);
-  return JSON.parse(JSON.stringify(ctx.__corre(rawDe(plano,t0))));
+  return JSON.parse(JSON.stringify(ctx.__corre(rawDe(plano,t0,dl))));
 }
