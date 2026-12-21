@@ -9,3 +9,7 @@
 7. Sem dados pessoais reais nos testes, prints ou relatórios.
 8. Compensação de um semanal reduzido: a sobra de um descanso diário só conta acima das 11 h (decisão de 21/12/2026).
 9. Um descanso semanal que fica entre duas semanas conta só na semana em que acaba (art. 8.º/9; decisão de 21/12/2026).
+10. A regra 9 é fixa: a app não escolhe a semana que evitaria a infração «2 semanais em 2 semanas» (decisão de 21/12/2026).
+11. Prazo da compensação de um semanal reduzido como na lei (art. 8.º/6): até ao fim da 3.ª semana a seguir à semana em questão, que é a semana em que o semanal acaba (regra 9).
+12. Na média de 48 h, as semanas sem registos ficam de fora (não contam como 0 h).
+13. As horas de um semanal reduzido acima das 24 h não servem para compensar.
