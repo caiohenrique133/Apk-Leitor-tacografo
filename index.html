@@ -1351,7 +1351,7 @@ function rebuild(){
     else if(r.dentro>=11*60){r.status='DIÁRIO REGULAR'}
     else if(r.dentro>=9*60&&r.pausaMax>=3*60&&!r.est){r.status='DIÁRIO REGULAR';r.frac=true}
     else if(r.dentro>=9*60){r.status='DIÁRIO REDUZIDO';r.fracDuvida=r.est&&r.pausaMax>=3*60;red++}
-    else{r.status='INSUFICIENTE';red++}
+    else{r.status='INSUFICIENTE'} // menos de 9h não é «reduzido» (art. 4.º g): já é infração própria e não entra na contagem do art. 8.º/4
     r.cabe24=r.dentro>=(r.frac?9*60:11*60)||r.weekly&&r.dentro>=11*60; // descanso regular dentro das 24h
     r.excede24=r.dentro<9*60;                  // nem um reduzido coube nas 24h
     r.red=red;r.max3=red<=3?'OK':'EXCEDIDO';
@@ -1359,7 +1359,8 @@ function rebuild(){
       r.h144=lastWkEnd!=null?(r.fim-lastWkEnd):null;lastWkEnd=r.fim+r.dur*0}
     if(r.weekly)lastWkEnd=r.ini; // fim do descanso semanal = início do turno seguinte
   }
-  // compensação art. 8.º/6 (alocação do excedente dos descansos seguintes, mais antigo primeiro)
+  // compensação art. 8.º/6 e 8.º/7: a falta tem de ser gozada DE UMA SÓ VEZ, colada a um único descanso seguinte
+  // (o mais antigo que tenha excedente suficiente); bocados de vários descansos não se somam
   // excedente que pode compensar: acima de 45h num semanal regular, acima de 11h num descanso diário (um semanal reduzido não tem excedente)
   const surplus=RESTS.map(r=>r.dur>=45*60?r.dur-45*60:(r.dur>=24*60?0:(r.dur>=11*60?r.dur-11*60:0))).slice();
   for(let a=0;a<RESTS.length;a++){
@@ -1370,7 +1371,7 @@ function rebuild(){
     const dl=(d0-dow0+28)*1440; let need=r.falta;
     for(let b=a+1;b<RESTS.length&&need>0;b++){
       if(RESTS[b].ini>dl)break;
-      const use=Math.min(need,surplus[b]);need-=use;surplus[b]-=use;
+      if(surplus[b]>=need){surplus[b]-=need;need=0}
     }
     const dld=new Date((dl-1440)*60000);
     r.comp=need<=0?'COMPENSADO':('COMPENSAR '+hm(r.falta)+' ATÉ '+dPT(dISO(dld)));
@@ -1502,11 +1503,42 @@ function paresSemanais(){
   }
   return out;
 }
+/* ============ MOTOR DE REGRAS (1.º passo) ============
+   Um só sítio decide SE há infração e com que GRAVIDADE. Quem mostra (buildAlerts → Alertas e semáforo da
+   Fiscalização; infracoes → lista «Infrações detetadas») só escreve o texto. Ainda ficam fora do motor:
+   os avisos preventivos (LEVE) de buildAlerts e as regras de infNovas() (país, entrada manual, trabalho noturno). */
+const LIM={condDia:10*60,condSem:56*60,cond2Sem:90*60,trabSem:60*60,media4m:48*60,extSem:2,reduzidos:3,intSemanal:144*60,descarga:28};
+const REGRA_LB={cond:'Reg. (CE) 561/2006, art. 6.º/1',ext:'Reg. (CE) 561/2006, art. 6.º/1',sem:'Reg. (CE) 561/2006, art. 6.º/2',
+  bis:'Reg. (CE) 561/2006, art. 6.º/3',cont:'Reg. (CE) 561/2006, art. 7.º',rep:'Reg. (CE) 561/2006, art. 8.º/2',red:'Reg. (CE) 561/2006, art. 8.º/4',
+  comp:'Reg. (CE) 561/2006, art. 8.º/6','2sem':'Reg. (CE) 561/2006, art. 8.º/6',144:'Reg. (CE) 561/2006, art. 8.º/6',
+  trab:'DL 84/2026, art. 21.º',m4:'DL 84/2026, art. 21.º',dl:'Reg. (UE) 165/2014, art. 33.º'};
+function motorRegras(){
+  const out=[],add=(k,g,o)=>out.push({k,g,lb:REGRA_LB[k],...o});
+  for(const r of ROWS)if(r.cond>LIM.condDia)add('cond','MUITO_GRAVE',{r});
+  for(const w of WEEKS){
+    if(w.ext10>LIM.extSem)add('ext','GRAVE',{w});
+    if(w.cond>LIM.condSem)add('sem','MUITO_GRAVE',{w});
+    if(w.trab>LIM.trabSem)add('trab','MUITO_GRAVE',{w});
+    if(w.m4>LIM.media4m)add('m4','MUITO_GRAVE',{w});
+  }
+  for(const w of WEEKS)if(w.cond2>LIM.cond2Sem)add('bis','MUITO_GRAVE',{w});
+  for(const r of RESTS){
+    if(r.status==='INSUFICIENTE'||(r.weekly&&r.excede24))add('rep',r.amp>15*60||r.weekly?'MUITO_GRAVE':(r.dur<7*60?'MAXIMA':'MUITO_GRAVE'),{r});
+    if(r.max3==='EXCEDIDO')add('red','MUITO_GRAVE',{r});
+    if(r.status==='SEMANAL REDUZIDO'&&!r.compOk)add('comp','GRAVE',{r});
+  }
+  for(const x of paresSemanais())add('2sem','GRAVE',{x});
+  const wk=RESTS.filter(r=>r.weekly);
+  for(let k=1;k<wk.length;k++){const gap=wk[k].fim-wk[k-1].ini;if(gap>LIM.intSemanal)add('144','MUITO_GRAVE',{a:wk[k-1],b:wk[k],gap})}
+  for(const c of condContinua())add('cont','GRAVE',{c});
+  if(DL){const dias=Math.floor(Date.now()/86400000-DL/86400);if(dias>LIM.descarga)add('dl','GRAVE',{dias})}
+  return out;
+}
 function buildAlerts(){
   const A=[];const add=(g,iso,scope,txt,lb)=>A.push({g,iso,scope,txt,lb});
+  // avisos preventivos e regras próprias desta lista
   for(const r of ROWS){
-    if(r.cond>10*60)add('MUITO_GRAVE',r.iso,'dia','Condução diária '+hm(r.cond)+' (> 10h)','Reg. 561/2006, art. 6.º/1');
-    else if(r.cond>9*60)add('LEVE',r.iso,'dia','Condução '+hm(r.cond)+' — extensão a 10h (máx. 2×/semana)','Reg. 561/2006, art. 6.º/1');
+    if(r.cond<=10*60&&r.cond>9*60)add('LEVE',r.iso,'dia','Condução '+hm(r.cond)+' — extensão a 10h (máx. 2×/semana)','Reg. 561/2006, art. 6.º/1');
     // limites definidos na aba Conta: amplitude pretendida e trabalho noturno
     {const c=C();
       if(c.ampMax&&c.ampMax!==13*60&&r.jornada>c.ampMax&&!(r.jornada>13*60&&c.ampMax<13*60))
@@ -1520,38 +1552,36 @@ function buildAlerts(){
     }
   }
   for(const w of WEEKS){
-    if(w.cond>56*60)add('MUITO_GRAVE',w.k,'semana','Condução semanal '+hm(w.cond)+' (> 56h)','Reg. 561/2006, art. 6.º/2');
-    if(w.trab>60*60)add('MUITO_GRAVE',w.k,'semana','Trabalho '+hm(w.trab)+' (> 60h)','DL 84/2026, art. 21.º');
-    else if(w.trab>=55*60)add('LEVE',w.k,'semana','Trabalho '+hm(w.trab)+' (55–60h) — margem '+hm(w.margem),'DL 84/2026, art. 21.º (aviso 80%+)');
+    if(w.trab>60*60)continue;
+    if(w.trab>=55*60)add('LEVE',w.k,'semana','Trabalho '+hm(w.trab)+' (55–60h) — margem '+hm(w.margem),'DL 84/2026, art. 21.º (aviso 80%+)');
     else if(w.trab>=48*60)add('LEVE',w.k,'semana','Trabalho '+hm(w.trab)+' — acima de 80% do limite de 60h','Aviso preventivo');
-    if(w.m4>48*60)add('MUITO_GRAVE',w.k,'semana','Média 4 meses '+hm(w.m4)+' (> 48h)','DL 84/2026, art. 21.º');
-    if(w.ext10>2)add('GRAVE',w.k,'semana',w.ext10+' dias com condução > 9h (máx. 2 extensões)','Reg. 561/2006, art. 6.º/1');
   }
-  const LIMB=S.bisLim||45*60;
-  for(const w of WEEKS){
-    const lbl='Semanas '+dPT(w.k2)+'–'+dPT(w.kEnd);
-    if(w.cond2>90*60)add('MUITO_GRAVE',w.k,'semana',lbl+': condução '+hm(w.cond2)+' (> 90h em duas semanas seguidas)','Reg. 561/2006, art. 6.º/3');
-    else if(w.cond2>=0.8*90*60)add('LEVE',w.k,'semana',lbl+': condução '+hm(w.cond2)+' — ≥ 80% do limite de 90h','Aviso preventivo');
-  }
-  for(const r of RESTS){
-    if(r.status==='INSUFICIENTE'){
-      if(r.amp>15*60)add('MUITO_GRAVE',r.iso,'dia','Jornada de '+hm(r.amp)+' — nas 24h a contar do início só sobraram '+hm(r.dentro)+' de descanso (mínimo 9h)','Reg. 561/2006, art. 8.º/2');
-      else add(r.dur<7*60?'MAXIMA':'MUITO_GRAVE',r.iso,'dia','Descanso após o turno: '+hm(r.dur)+' (< 9h)','Reg. 561/2006, art. 8.º/2');
-    }
-    else if(r.weekly&&r.excede24)add('MUITO_GRAVE',r.iso,'dia','Jornada de '+hm(r.amp)+' antes do descanso semanal — dentro das 24h só couberam '+hm(r.dentro)+' de descanso','Reg. 561/2006, art. 8.º/2');
-    else if(r.status==='DIÁRIO REDUZIDO')add('LEVE',r.iso,'dia',(r.amp>13*60?'Jornada de '+hm(r.amp)+': as 11h já não cabiam nas 24h — ':'')+'descanso reduzido de '+hm(r.dentro)+' dentro das 24h'+(r.fracDuvida?' (houve '+hm(r.pausaMax)+' de pausa no turno, mas o dia foi inserido por totais — passa-o a blocos para contar como fracionado)':''),'Reg. 561/2006, art. 8.º/2 e 8.º/4');
-    if(r.max3==='EXCEDIDO')add('MUITO_GRAVE',r.iso,'dia',r.red+'.º descanso reduzido desde o último semanal (máx. 3)','Reg. 561/2006, art. 8.º/4');
-    if(r.status==='SEMANAL REDUZIDO'&&!r.compOk)add('GRAVE',r.iso,'dia','Semanal reduzido — '+r.comp,'Reg. 561/2006, art. 8.º/6');
-  }
-  for(const x of paresSemanais())add('GRAVE',dISO(new Date(x.ini*60000)),'semana',x.txt,'Reg. 561/2006, art. 8.º/6');
-  const wk=RESTS.filter(r=>r.weekly);
-  for(let k=1;k<wk.length;k++){const gap=wk[k].fim-wk[k-1].ini;
-    if(gap>144*60)add('MUITO_GRAVE',wk[k].iso,'dia','Novo descanso semanal iniciado '+hm(gap)+' após o fim do anterior (> 144h / 6×24h)','Reg. 561/2006, art. 8.º/6');}
-  for(const c of condContinua())add('GRAVE',dISO(new Date(L(c.t)*60000)),'dia','Condução contínua '+hm(c.dur)+' sem pausa de 45 min','Reg. 561/2006, art. 7.º');
+  for(const w of WEEKS)if(w.cond2<=90*60&&w.cond2>=0.8*90*60)
+    add('LEVE',w.k,'semana','Semanas '+dPT(w.k2)+'–'+dPT(w.kEnd)+': condução '+hm(w.cond2)+' — ≥ 80% do limite de 90h','Aviso preventivo');
+  for(const r of RESTS)if(r.status==='DIÁRIO REDUZIDO')add('LEVE',r.iso,'dia',(r.amp>13*60?'Jornada de '+hm(r.amp)+': as 11h já não cabiam nas 24h — ':'')+'descanso reduzido de '+hm(r.dentro)+' dentro das 24h'+(r.fracDuvida?' (houve '+hm(r.pausaMax)+' de pausa no turno, mas o dia foi inserido por totais — passa-o a blocos para contar como fracionado)':''),'Reg. 561/2006, art. 8.º/2 e 8.º/4');
+  // infrações do motor de regras (nesta lista a citação aparece sem «(CE)»)
+  for(const x of motorRegras()){const lb=x.lb.replace('Reg. (CE) ','Reg. '),r=x.r,w=x.w;
+    switch(x.k){
+      case 'cond':add(x.g,r.iso,'dia','Condução diária '+hm(r.cond)+' (> 10h)',lb);break;
+      case 'sem':add(x.g,w.k,'semana','Condução semanal '+hm(w.cond)+' (> 56h)',lb);break;
+      case 'trab':add(x.g,w.k,'semana','Trabalho '+hm(w.trab)+' (> 60h)',lb);break;
+      case 'm4':add(x.g,w.k,'semana','Média 4 meses '+hm(w.m4)+' (> 48h)',lb);break;
+      case 'ext':add(x.g,w.k,'semana',w.ext10+' dias com condução > 9h (máx. 2 extensões)',lb);break;
+      case 'bis':add(x.g,w.k,'semana','Semanas '+dPT(w.k2)+'–'+dPT(w.kEnd)+': condução '+hm(w.cond2)+' (> 90h em duas semanas seguidas)',lb);break;
+      case 'rep':
+        if(r.weekly)add(x.g,r.iso,'dia','Jornada de '+hm(r.amp)+' antes do descanso semanal — dentro das 24h só couberam '+hm(r.dentro)+' de descanso',lb);
+        else if(r.amp>15*60)add(x.g,r.iso,'dia','Jornada de '+hm(r.amp)+' — nas 24h a contar do início só sobraram '+hm(r.dentro)+' de descanso (mínimo 9h)',lb);
+        else add(x.g,r.iso,'dia','Descanso após o turno: '+hm(r.dur)+' (< 9h)',lb);
+        break;
+      case 'red':add(x.g,r.iso,'dia',r.red+'.º descanso reduzido desde o último semanal (máx. 3)',lb);break;
+      case 'comp':add(x.g,r.iso,'dia','Semanal reduzido — '+r.comp,lb);break;
+      case '2sem':add(x.g,dISO(new Date(x.x.ini*60000)),'semana',x.x.txt,lb);break;
+      case '144':add(x.g,x.b.iso,'dia','Novo descanso semanal iniciado '+hm(x.gap)+' após o fim do anterior (> 144h / 6×24h)',lb);break;
+      case 'cont':add(x.g,dISO(new Date(L(x.c.t)*60000)),'dia','Condução contínua '+hm(x.c.dur)+' sem pausa de 45 min',lb);break;
+      case 'dl':add(x.g,dISO(new Date(DL*1000)),'geral','Última descarga do cartão há '+x.dias+' dias (prazo: 28)',lb);break;
+    }}
   for(const x of REINT)add('LEVE',dISO(new Date(L(x.t0)*60000)),'dia','Cartão retirado durante '+hm(x.t1-x.t0)+' registado como '+ACTN[x.a].toLowerCase()+' — tratado como descanso na análise (verifica a entrada manual)','Reg. 165/2014, art. 34.º');
   for(const x of infNovas())add(x.g,dISO(new Date(L(x.ini)*60000)),'dia',x.tit+' — '+x.det,x.lb);
-  if(DL){const dias=Math.floor(Date.now()/86400000-DL/86400);
-    if(dias>28)add('GRAVE',dISO(new Date(DL*1000)),'geral','Última descarga do cartão há '+dias+' dias (prazo: 28)','Reg. (UE) 165/2014, art. 33.º');}
   return A;
 }
 const GRAU={MAXIMA:0,MUITO_GRAVE:1,GRAVE:2,LEVE:3};
@@ -2793,34 +2823,31 @@ function infNovas(){ // regras que só esta lista acrescenta
 function infracoes(){
   const L_=[...infNovas()];const add=o=>L_.push(o);
   const dia0=iso=>Date.parse(iso+'T00:00:00Z')/60000;
-  for(const r of ROWS)if(r.cond>600)add({k:'cond',g:'MUITO_GRAVE',tit:'Condução diária superior a 10 horas',ini:r.st,fim:r.en,det:'Condução '+hm(r.cond)+' (10:00)',lb:'Reg. (CE) 561/2006, art. 6.º/1',info:'A condução diária não pode passar de 9 h, ou de 10 h no máximo duas vezes por semana.'});
-  for(const w of WEEKS){
-    if(w.ext10>2)add({k:'ext',g:'GRAVE',tit:'Mais de 2 extensões da condução diária a 10 h na semana',ini:dia0(w.k),fim:dia0(w.kEnd)+1440,dias:1,det:w.ext10+' dias com condução acima de 9 h (2)',lb:'Reg. (CE) 561/2006, art. 6.º/1',info:'A condução diária pode chegar às 10 h só duas vezes por semana.'});
-    if(w.cond>56*60)add({k:'sem',g:'MUITO_GRAVE',tit:'Condução semanal superior a 56 horas',ini:dia0(w.k),fim:dia0(w.kEnd)+1440,dias:1,det:'Condução '+hm(w.cond)+' (56:00)',lb:'Reg. (CE) 561/2006, art. 6.º/2',info:'A condução semanal não pode passar de 56 h.'});
-    if(w.trab>60*60)add({k:'trab',g:'MUITO_GRAVE',tit:'Tempo de trabalho semanal superior a 60 horas',ini:dia0(w.k),fim:dia0(w.kEnd)+1440,dias:1,det:'Trabalho '+hm(w.trab)+' (60:00)',lb:'DL 84/2026, art. 21.º',info:'O tempo de trabalho semanal não pode passar de 60 h.'});
-    if(w.m4>48*60)add({k:'m4',g:'MUITO_GRAVE',tit:'Média de trabalho de 4 meses superior a 48 horas',ini:dia0(w.k),fim:dia0(w.kEnd)+1440,dias:1,det:'Média '+hm(w.m4)+' (48:00)',lb:'DL 84/2026, art. 21.º',info:'A média semanal de trabalho em 4 meses não pode passar de 48 h.'});
-  }
-  for(const w of WEEKS)if(w.cond2>90*60)add({k:'bis',g:'MUITO_GRAVE',tit:'Condução em duas semanas consecutivas superior a 90 horas',ini:dia0(w.k2),fim:dia0(w.kEnd)+1440,dias:1,det:'Condução '+hm(w.cond2)+' (90:00)',lb:'Reg. (CE) 561/2006, art. 6.º/3',info:'Em duas semanas seguidas a condução não pode passar de 90 h.'});
-  for(const c of condContinua())add({k:'cont',g:'GRAVE',tit:'Condução contínua superior a 4h30 sem pausa',ini:c.t,fim:null,det:'Condução '+hm(c.dur)+' (4:30)',lb:'Reg. (CE) 561/2006, art. 7.º',info:'Depois de 4h30 de condução é obrigatória uma pausa de 45 min (ou 15 min + 30 min, por esta ordem).'});
-  for(const r of RESTS){
-    if(r.status==='INSUFICIENTE'||(r.weekly&&r.excede24)){
-      const frac=r.pausaMax>=180,tarde=r.dentro<r.dur;
-      add({k:'rep',g:r.amp>15*60||r.weekly?'MUITO_GRAVE':(r.dur<7*60?'MAXIMA':'MUITO_GRAVE'),
-        tit:frac?'Período de repouso diário descontínuo insuficiente (menos de 3+9 h)':'Período de repouso diário insuficiente (menos de 9 h)',
-        ini:r.fim,fim:r.ini,det:tarde?'Período de descanso iniciado muito tarde '+hm(r.dentro)+'/'+hm(r.dur)+' (9:00)':'Descanso de '+hm(r.dur)+' (9:00)',
-        lb:frac?'Reg. (CE) 561/2006, art. 4.º g) e 8.º/2':'Reg. (CE) 561/2006, art. 8.º/2',
-        info:frac?'Com uma pausa de pelo menos 3 h no turno, o repouso pode ser dividido em 3 h + 9 h, mas as 9 h têm de caber dentro das 24 h a contar do início do turno.':'Dentro das 24 h a contar do início do turno tem de caber um repouso de pelo menos 9 h (reduzido) ou 11 h (normal).'});}
-    if(r.max3==='EXCEDIDO')add({k:'red',g:'MUITO_GRAVE',tit:'Mais de 3 repousos diários reduzidos entre repousos semanais',ini:r.fim,fim:r.ini,det:r.red+'.º repouso reduzido (3)',lb:'Reg. (CE) 561/2006, art. 8.º/4',info:'Entre dois repousos semanais só podem existir 3 repousos diários reduzidos.'});
-    if(r.status==='SEMANAL REDUZIDO'&&!r.compOk)add({k:'comp',g:'GRAVE',tit:'Compensação de repouso semanal reduzido em falta',ini:r.fim,fim:r.ini,det:r.comp||('Semanal de '+hm(r.dur)),lb:'Reg. (CE) 561/2006, art. 8.º/6',info:'A diferença de um repouso semanal reduzido tem de ser compensada de uma só vez até ao fim da terceira semana seguinte.'});
-  }
-  for(const x of paresSemanais())add({k:'2sem',g:'GRAVE',tit:'Repousos semanais insuficientes em duas semanas consecutivas',ini:x.ini,fim:x.fim,dias:1,
-    det:(x.n?x.n+' repouso'+(x.n>1?'s':'')+' semana'+(x.n>1?'is':'l'):'Nenhum repouso semanal')+(x.n&&!x.reg?', nenhum regular':'')+' (2, pelo menos 1 regular)',lb:'Reg. (CE) 561/2006, art. 8.º/6',
-    info:'Em cada duas semanas seguidas (segunda a domingo) tem de haver pelo menos dois repousos semanais: dois regulares (≥ 45 h) ou um regular e um reduzido (≥ 24 h).'});
-  const wk=RESTS.filter(r=>r.weekly);
-  for(let k=1;k<wk.length;k++){const gap=wk[k].fim-wk[k-1].ini;
-    if(gap>144*60)add({k:'144',g:'MUITO_GRAVE',tit:'Repouso semanal iniciado tarde (mais de 6 períodos de 24 h)',ini:wk[k-1].ini,fim:wk[k].fim,det:'Intervalo '+hm(gap)+' (144:00)',lb:'Reg. (CE) 561/2006, art. 8.º/6',info:'O repouso semanal tem de começar o mais tardar 6 períodos de 24 h depois do fim do anterior.'});}
-  if(DL){const d=Math.floor(Date.now()/86400000-DL/86400);
-    if(d>28)add({k:'dl',g:'GRAVE',tit:'Descarga do cartão fora do prazo',ini:DL/60,fim:null,det:'Última descarga há '+d+' dias (28)',lb:'Reg. (UE) 165/2014, art. 33.º',info:'Os dados do cartão têm de ser descarregados pelo menos a cada 28 dias.'});}
+  const semana=w=>({ini:dia0(w.k),fim:dia0(w.kEnd)+1440,dias:1});
+  // a decisão (há infração? que gravidade?) vem do motor de regras; aqui só se escreve o texto
+  for(const x of motorRegras()){const r=x.r,w=x.w,g=x.g,lb=x.lb;
+    switch(x.k){
+      case 'cond':add({k:'cond',g,tit:'Condução diária superior a 10 horas',ini:r.st,fim:r.en,det:'Condução '+hm(r.cond)+' (10:00)',lb,info:'A condução diária não pode passar de 9 h, ou de 10 h no máximo duas vezes por semana.'});break;
+      case 'ext':add({k:'ext',g,tit:'Mais de 2 extensões da condução diária a 10 h na semana',...semana(w),det:w.ext10+' dias com condução acima de 9 h (2)',lb,info:'A condução diária pode chegar às 10 h só duas vezes por semana.'});break;
+      case 'sem':add({k:'sem',g,tit:'Condução semanal superior a 56 horas',...semana(w),det:'Condução '+hm(w.cond)+' (56:00)',lb,info:'A condução semanal não pode passar de 56 h.'});break;
+      case 'trab':add({k:'trab',g,tit:'Tempo de trabalho semanal superior a 60 horas',...semana(w),det:'Trabalho '+hm(w.trab)+' (60:00)',lb,info:'O tempo de trabalho semanal não pode passar de 60 h.'});break;
+      case 'm4':add({k:'m4',g,tit:'Média de trabalho de 4 meses superior a 48 horas',...semana(w),det:'Média '+hm(w.m4)+' (48:00)',lb,info:'A média semanal de trabalho em 4 meses não pode passar de 48 h.'});break;
+      case 'bis':add({k:'bis',g,tit:'Condução em duas semanas consecutivas superior a 90 horas',ini:dia0(w.k2),fim:dia0(w.kEnd)+1440,dias:1,det:'Condução '+hm(w.cond2)+' (90:00)',lb,info:'Em duas semanas seguidas a condução não pode passar de 90 h.'});break;
+      case 'cont':add({k:'cont',g,tit:'Condução contínua superior a 4h30 sem pausa',ini:x.c.t,fim:null,det:'Condução '+hm(x.c.dur)+' (4:30)',lb,info:'Depois de 4h30 de condução é obrigatória uma pausa de 45 min (ou 15 min + 30 min, por esta ordem).'});break;
+      case 'rep':{const frac=r.pausaMax>=180,tarde=r.dentro<r.dur;
+        add({k:'rep',g,
+          tit:frac?'Período de repouso diário descontínuo insuficiente (menos de 3+9 h)':'Período de repouso diário insuficiente (menos de 9 h)',
+          ini:r.fim,fim:r.ini,det:tarde?'Período de descanso iniciado muito tarde '+hm(r.dentro)+'/'+hm(r.dur)+' (9:00)':'Descanso de '+hm(r.dur)+' (9:00)',
+          lb:frac?'Reg. (CE) 561/2006, art. 4.º g) e 8.º/2':lb,
+          info:frac?'Com uma pausa de pelo menos 3 h no turno, o repouso pode ser dividido em 3 h + 9 h, mas as 9 h têm de caber dentro das 24 h a contar do início do turno.':'Dentro das 24 h a contar do início do turno tem de caber um repouso de pelo menos 9 h (reduzido) ou 11 h (normal).'});break}
+      case 'red':add({k:'red',g,tit:'Mais de 3 repousos diários reduzidos entre repousos semanais',ini:r.fim,fim:r.ini,det:r.red+'.º repouso reduzido (3)',lb,info:'Entre dois repousos semanais só podem existir 3 repousos diários reduzidos.'});break;
+      case 'comp':add({k:'comp',g,tit:'Compensação de repouso semanal reduzido em falta',ini:r.fim,fim:r.ini,det:r.comp||('Semanal de '+hm(r.dur)),lb,info:'A diferença de um repouso semanal reduzido tem de ser compensada de uma só vez até ao fim da terceira semana seguinte.'});break;
+      case '2sem':{const p=x.x;add({k:'2sem',g,tit:'Repousos semanais insuficientes em duas semanas consecutivas',ini:p.ini,fim:p.fim,dias:1,
+        det:(p.n?p.n+' repouso'+(p.n>1?'s':'')+' semana'+(p.n>1?'is':'l'):'Nenhum repouso semanal')+(p.n&&!p.reg?', nenhum regular':'')+' (2, pelo menos 1 regular)',lb,
+        info:'Em cada duas semanas seguidas (segunda a domingo) tem de haver pelo menos dois repousos semanais: dois regulares (≥ 45 h) ou um regular e um reduzido (≥ 24 h).'});break}
+      case '144':add({k:'144',g,tit:'Repouso semanal iniciado tarde (mais de 6 períodos de 24 h)',ini:x.a.ini,fim:x.b.fim,det:'Intervalo '+hm(x.gap)+' (144:00)',lb,info:'O repouso semanal tem de começar o mais tardar 6 períodos de 24 h depois do fim do anterior.'});break;
+      case 'dl':add({k:'dl',g,tit:'Descarga do cartão fora do prazo',ini:DL/60,fim:null,det:'Última descarga há '+x.dias+' dias (28)',lb,info:'Os dados do cartão têm de ser descarregados pelo menos a cada 28 dias.'});break;
+    }}
   return L_.sort((a,b)=>b.ini-a.ini);
 }
 const INF_TIPOS={manual:'Entrada manual',pais:'Símbolo do país',noite:'Trabalho noturno',rep:'Repouso diário',cond:'Condução diária',ext:'Extensões a 10 h',cont:'Condução contínua',sem:'Condução semanal',bis:'Bissemanal',trab:'Trabalho semanal',m4:'Média 4 meses',red:'Reduzidos',comp:'Compensação','2sem':'Repouso semanal',144:'Semanal tarde',dl:'Descarga'};
