@@ -23,8 +23,15 @@ const PORT=process.env.PORT||8123;
     RAW=[{days:[{ts:t0*60,dist:0,ch}],vehicles:[],controls:[],events:[],faults:[],places:[]}];rebuild();
     TABS.forEach(x=>{TAB=x[0];nav();render()});
     const inf=infracoes(),al=buildAlerts().length,tipos=[...new Set(inf.map(x=>x.k))].sort().join(',');
+    // disco escrito à mão por cima do 1.º turno do cartão (06:00–11:00 condução): o cartão prevalece e há aviso
+    const dia=dISO(new Date(t0*60000));
+    S.man[dia]={src:'Disco',ini:'07:00',fim:'09:00',modo:'tot',cond:'1:00',ot:'1:00',disp:'0:00'};rebuild();
+    const r1=ROWS.find(r=>r.iso===dia),txt=manSobTexto(dia);
+    MDRAFT.d=dia;TAB='manual';nav();render();const naAba=document.body.innerHTML.includes(txt);
+    TAB='alertas';nav();render();const nosAlertas=document.body.innerHTML.includes('sobreposto ao cartão');
+    delete S.man[dia];MDRAFT=novoDraft();
     RAW=[];rebuild();
-    return {turnos:20,infracoes:inf.length,tipos,alertas:al};
+    return {turnos:20,infracoes:inf.length,tipos,alertas:al,disco:{cond:hm(r1.cond),aviso:txt,naAba,nosAlertas}};
   });
   await pg.waitForTimeout(500);
   console.log('separadores percorridos:',n,'| parseDDD G2 no navegador:',JSON.stringify(r));
