@@ -8,7 +8,7 @@ const DECL=['const ACTN=','const DIAS=','const REST_TH=','const pad=','const hm=
   'function condContinua(','function paresSemanais(','function buildAlerts(','const GRAU=','function fimDescanso(',
   'function trabJanela(','const segSoma=','const NOITE_LEGAL=','function ptOff(','function segNoturno(',
   'function infNovas(','function infracoes('];
-const OPC=['const LIM=','const REGRA_LB=','function motorRegras(','function kpi(','function lei84(']; // só existem depois de juntar as regras num motor
+const OPC=['const LIM=','const REGRA_LB=','function motorRegras(','function kpi(','function lei84(','function manSobTexto(']; // só existem depois de juntar as regras num motor
 
 // texto de uma declaração de topo: da linha onde começa até à próxima declaração de topo
 // (linha que começa por function/async function/const/let/var, comentário ou </script>)
@@ -21,7 +21,7 @@ export function preparaMotor(src){
   const partes=DECL.map(d=>extraiLinha(src,d));
   for(const d of OPC){try{partes.push(extraiLinha(src,d))}catch(e){}}
   return `let RAW=[],S={espera:{},obs:{},extra:{},km:{},man:{},bisLim:45*60,aus:[]},IDENT=null,DL=null,VEHS=[],CTRLS=[],EVTS=[],
-SEGS=[],PLACES=[],ULTREG=0,UNK=[],REINT=[],SHIFTS=[],ROWS=[],RESTS=[],BIPER=[],DIAS_TRAB=new Set(),WEEKS=[],MONTHS={};
+SEGS=[],MANSOB=[],PLACES=[],ULTREG=0,UNK=[],REINT=[],SHIFTS=[],ROWS=[],RESTS=[],BIPER=[],DIAS_TRAB=new Set(),WEEKS=[],MONTHS={};
 const render=()=>{};const C=()=>({});const parseHM=()=>0;
 ${partes.join('\n')}
 globalThis.__corre=(raw,ecra)=>{RAW=raw;rebuild();return {ROWS,RESTS,WEEKS,BIPER,alertas:buildAlerts(),infracoes:infracoes(),
