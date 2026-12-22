@@ -1230,7 +1230,7 @@ function salarioMeses(){
 function eur(v){return (Math.round(v*100)/100).toFixed(2).replace('.',',')+' €'}
 
 /* ============ MOTOR: linha temporal global → turnos ============ */
-let DIAS_TRAB=new Set(),SEGS=[],SHIFTS=[],ROWS=[],RESTS=[],WEEKS=[],MONTHS={},BIPER=[],IDENT=null,DL=null,VEHS=[],CTRLS=[],EVTS=[],REINT=[],PLACES=[],UNK=[],ULTREG=0;
+let MANSOB=[],DIAS_TRAB=new Set(),SEGS=[],SHIFTS=[],ROWS=[],RESTS=[],WEEKS=[],MONTHS={},BIPER=[],IDENT=null,DL=null,VEHS=[],CTRLS=[],EVTS=[],REINT=[],PLACES=[],UNK=[],ULTREG=0;
 function rebuild(){
   const evMap=new Map(), distMap={};
   IDENT=null;DL=null;VEHS=[];CTRLS=[];EVTS=[];
@@ -1261,8 +1261,21 @@ function rebuild(){
   // (ex.: período noturno cortado pela meia-noite)
   {const M=[];for(const s of SEGS){const p=M[M.length-1];
     if(p&&p.a===s.a&&p.ins===s.ins&&p.t1===s.t0)p.t1=s.t1;else M.push(s)}SEGS=M}
-  // dias inseridos manualmente (discos): sobrepõem-se ao que existir na mesma hora
-  const MSEG=manualSegs();
+  // dias inseridos manualmente (discos): só preenchem horas sem dados do cartão (cartão retirado, atividade
+  // desconhecida ou sem registos). Onde o cartão esteve inserido, prevalece o cartão (Reg. 165/2014, art. 32.º e 34.º);
+  // a parte do disco que choca com o cartão é ignorada e fica em MANSOB para o aviso.
+  const MSEG=[];MANSOB=[];
+  {const CART=SEGS.filter(s=>s.ins);
+   for(const m of manualSegs()){
+     let pec=[m];
+     for(const c of CART){if(c.t1<=m.t0||c.t0>=m.t1)continue;
+       const t0=Math.max(c.t0,m.t0),t1=Math.min(c.t1,m.t1),u=MANSOB[MANSOB.length-1];
+       if(u&&u.dia===m.dia&&u.t1>=t0)u.t1=Math.max(u.t1,t1);else MANSOB.push({dia:m.dia,t0,t1});
+       pec=carve(pec,c.t0,c.t1)}
+     // uma pausa do disco cortada pelo cartão deixa de impedir a separação de turnos: decide o cartão
+     for(const p of pec){if(pec.length>1||p.t0!==m.t0||p.t1!==m.t1)delete p.nosplit;MSEG.push(p)}
+   }
+   MANSOB.sort((x,y)=>x.t0-y.t0);}
   PLACES=[...plMap.values()].sort((a,b)=>a.t-b.t);
   ULTREG=ev.length?ev[ev.length-1].t:0;
   // períodos com o cartão fora e atividade desconhecida (sem entrada manual ao voltar a inserir o cartão)
@@ -2420,7 +2433,7 @@ function manual(){
     return `<tr><td>${dPT(d)}</td><td>${esc(m.src||'Disco')}</td>
     <td class="t">${esc(m.ini)} → ${esc(m.fim)}</td><td class="t">${hm(manJorn(m))}</td><td class="t">${hm(manCond(m))}</td>
     <td>${m.modo==='blk'?'<span class="tag info">BLOCOS</span>':'<span class="tag dim">TOTAIS</span>'}</td>
-    <td class="note" style="white-space:normal;max-width:180px">${esc(S.obs[d]||'')}</td>
+    <td class="note" style="white-space:normal;max-width:180px">${esc(S.obs[d]||'')}${manSobTexto(d)?'<div class="tag warn" style="white-space:normal">'+manSobTexto(d)+'</div>':''}</td>
     <td>${fotosDia(d).length?`<button class="btn fDia" data-f="${fotosDia(d)[0].id}" aria-label="Ver fotos do disco">📷 ${fotosDia(d).length}</button>`:''}</td>
     <td class="noprint"><button class="btn mEd" data-d="${d}">✎ Editar</button> <button class="btn danger mDel" data-d="${d}">✕</button></td></tr>`}).join('');
   const blocos=(D.blocos||[]).map((b,i)=>`<div class="row" style="margin:6px 0">
@@ -2436,7 +2449,8 @@ function manual(){
       <label class="note">Início <input type="time" data-m="ini" value="${esc(D.ini)}"></label>
       <label class="note">Fim <input type="time" data-m="fim" value="${esc(D.fim)}"></label>
     </div>
-    ${conflito?'<div class="alert GRAVE"><span class="g">ATENÇÃO</span> · Já existem dados do cartão nesse dia. Se guardares, o período indicado substitui o que está no cartão nessas horas.</div>':''}
+    ${conflito?'<div class="alert GRAVE"><span class="g">ATENÇÃO</span> · Já existem dados do cartão nesse dia. Nas horas em que o cartão tem registos, conta o cartão: o que escreveres para essas horas é ignorado e fica um aviso.</div>':''}
+    ${D.d&&manSobTexto(D.d)?'<div class="alert LEVE"><span class="g">LEVE</span> · '+manSobTexto(D.d)+'</div>':''}
     <div class="row">
       <label class="note">Modo
       <select data-m="modo"><option value="tot" ${D.modo!=='blk'?'selected':''}>Totais do dia</option><option value="blk" ${D.modo==='blk'?'selected':''}>Blocos (hora a hora)</option></select></label>
@@ -2807,8 +2821,18 @@ function segNoturno(t0,t1){ // minutos de trabalho (condução + outros trabalho
     for(let d=-1;d<=1;d++){const base=Math.floor(a0/1440)*1440+d*1440;let a=base+ni,b=base+nf;if(b<=a)b+=1440;tot+=Math.max(0,Math.min(a1,b)-Math.max(a0,a))}}
   return tot;
 }
+// texto do aviso de um disco (S.man[d]) que choca com horas em que o cartão tem dados
+function manSobTexto(d){
+  const l=MANSOB.filter(x=>x.dia===d);if(!l.length)return '';
+  return 'Este registo manual sobrepõe-se ao cartão em '+l.map(x=>clk(L(x.t0))+'–'+clk(L(x.t1))).join(', ')+'; foi ignorado nessa parte.';
+}
 function infNovas(){ // regras que só esta lista acrescenta
   const out=[],c=C();
+  // discos escritos à mão que chocam com o cartão: o cartão prevalece, o aviso fica
+  for(const d of [...new Set(MANSOB.map(x=>x.dia))]){const l=MANSOB.filter(x=>x.dia===d);
+    out.push({k:'sobrep',g:'LEVE',tit:'Registo manual (disco) sobreposto ao cartão',ini:l[0].t0,fim:l[l.length-1].t1,
+      det:manSobTexto(d),lb:'Reg. (UE) 165/2014, art. 32.º e 34.º',
+      info:'Nas horas em que o cartão tem registos, a app usa o cartão. O que escreveste à mão para essas horas não entra nas contas. Confirma o dia '+dPT(d)+' na aba Discos.'})}
   for(const u of UNK)out.push({k:'manual',g:'LEVE',tit:'Falta entrada manual de dados',ini:u.t0,fim:u.t1,
     det:'Não indicaste a atividade enquanto o cartão esteve fora ('+hm(u.t1-u.t0)+') quando voltaste a inserir o cartão.',
     lb:'Reg. (UE) 165/2014, art. 34.º/3',info:'Ao voltar a inserir o cartão, o tacógrafo pergunta o que fizeste enquanto esteve fora (normalmente repouso). Sem essa resposta o período fica «desconhecido» no cartão.'});
@@ -2860,7 +2884,7 @@ function infracoes(){
     }}
   return L_.sort((a,b)=>b.ini-a.ini);
 }
-const INF_TIPOS={manual:'Entrada manual',pais:'Símbolo do país',noite:'Trabalho noturno',rep:'Repouso diário',cond:'Condução diária',ext:'Extensões a 10 h',cont:'Condução contínua',sem:'Condução semanal',bis:'Bissemanal',trab:'Trabalho semanal',m4:'Média 4 meses',red:'Reduzidos',comp:'Compensação','2sem':'Repouso semanal',144:'Semanal tarde',dl:'Descarga'};
+const INF_TIPOS={manual:'Entrada manual',sobrep:'Disco sobre o cartão',pais:'Símbolo do país',noite:'Trabalho noturno',rep:'Repouso diário',cond:'Condução diária',ext:'Extensões a 10 h',cont:'Condução contínua',sem:'Condução semanal',bis:'Bissemanal',trab:'Trabalho semanal',m4:'Média 4 meses',red:'Reduzidos',comp:'Compensação','2sem':'Repouso semanal',144:'Semanal tarde',dl:'Descarga'};
 let INF={per:'56',tipo:''};
 const infQuando=m=>dPT(dISO(new Date(L(m)*60000)))+' '+clk(L(m));
 const infDia=m=>dPT(dISO(new Date(L(m)*60000)));
