@@ -13,8 +13,8 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Tacógrafo">
 <meta name="format-detection" content="telephone=no">
-<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<!-- fontes locais (fonts/): a app não depende de servidores externos e abre igual sem rede -->
+<link rel="stylesheet" href="fonts/fonts.css">
 <script>
 /* modo claro/escuro — claro por defeito */
 (function(){var K='tacografo-theme',t;try{t=new URLSearchParams(location.search).get('theme')||localStorage.getItem(K)}catch(e){}
@@ -2698,7 +2698,7 @@ const xFiltra=X=>{const P=periodo();return X.filter(x=>(!P||(x.iso>=P[0]&&x.iso<
 async function extrasExcel(btn){
   const V=xFiltra(extraRows());if(!V.length){alert('Não há dias extra com estes filtros.');return}
   btn.disabled=true;
-  try{await carregaXLSX()}catch(e){btn.disabled=false;alert('Sem ligação para carregar a biblioteca Excel. Tenta outra vez com internet.');return}
+  try{await carregaXLSX()}catch(e){btn.disabled=false;alert('Não foi possível carregar a biblioteca Excel. Fecha e volta a abrir a app e tenta outra vez.');return}
   try{
     const tot=V.reduce((s,x)=>s+xValor(x),0),por=V.filter(x=>x.pago!=='Sim').reduce((s,x)=>s+xValor(x),0);
     const fPag=XPAG==='sim'?'só pagos':XPAG==='nao'?'só não pagos':'pagos e não pagos';
@@ -3096,9 +3096,11 @@ function relJornada(){
 }
 
 /* ---- Excel com formatação (xlsx-js-style: mesma API do SheetJS, com cores e bordas) ---- */
+/* A biblioteca vem com a app (vendor/xlsx.bundle.js, xlsx-js-style 1.2.0) e fica na cache do service worker:
+   funciona sem rede. */
 async function carregaXLSX(){
   if(window.XLSX&&XLSX.__estilos)return;
-  await new Promise((ok,ko)=>{const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js';s.onload=ok;s.onerror=ko;document.head.appendChild(s)});
+  await new Promise((ok,ko)=>{const s=document.createElement('script');s.src='vendor/xlsx.bundle.js';s.onload=ok;s.onerror=ko;document.head.appendChild(s)});
   XLSX.__estilos=true;
 }
 const XC={AZ:'1F4E79',CL:'DDEBF7',BD:'B7C9E0',ROXO:'CCCCFF'};
@@ -3170,7 +3172,7 @@ function folhaDados(F){
 }
 function folhaJornada(R){const F=rjFolhas(R);return xFolhaPadrao(F.jornada,R,[2,14,14,7,13,14,13,14,11,15,14,13,13])}
 async function exportaRelJornada(){
-  let r;try{r=await relJornadaBlob(RJ_MES)}catch(e){alert('Sem ligação para carregar a biblioteca Excel. Usa Imprimir / PDF, que funciona offline.');return}
+  let r;try{r=await relJornadaBlob(RJ_MES)}catch(e){alert('Não foi possível carregar a biblioteca Excel. Fecha e volta a abrir a app, ou usa Imprimir / PDF.');return}
   if(r)download(r.nome,r.blob);
 }
 async function relJornadaBlob(mes){
@@ -3593,7 +3595,7 @@ function bind(){
           Math.round(m.fixos*100)/100,Math.round(m.extraMan*100)/100,Math.round(m.valor*100)/100])];
       XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(sm),'SALARIO MES');
       download('Tacografo_export.xlsx',new Blob([XLSX.write(wb,{bookType:'xlsx',type:'array'})],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
-    }catch(e){alert('Sem ligação para carregar a biblioteca Excel. Usa o CSV, que funciona offline.')}
+    }catch(e){alert('Não foi possível criar o ficheiro Excel. Fecha e volta a abrir a app, ou usa o CSV.')}
   };
 }
 
