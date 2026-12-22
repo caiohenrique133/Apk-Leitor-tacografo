@@ -261,13 +261,20 @@
       [R.rests.map(x=>x.red).join()==='1,2,2,3','contagem de reduzidos 1,2,2,3',R.rests.map(x=>x.red)],
       [!tem(R,'red').length,'sem infração «mais de 3 reduzidos»',tem(R,'red')],[tem(R,'rep').length>=1,'o descanso de 8h continua a ser infração',tem(R,'rep')]];
   });
-  caso('semanal entre duas semanas conta só na semana em que acaba (art. 8.º/9, decisão do dono)',()=>{
+  caso('semanal entre duas semanas conta na semana que for preciso (art. 8.º/9, decisão do dono de 22/12/2026)',()=>{
     const seq=[];const d=(n,x)=>{for(let i=0;i<n;i++){seq.push(...turno(540));if(i<n-1)seq.push([900,0])}seq.push([x,0])};
     d(5,3780);d(3,2880);d(8,3240);d(5,3780);seq.push(...turno(540));
     // semanais: 30/10→02/11, 04/11→06/11, 14/11→16/11 (começa na semana de 09/11, acaba na de 16/11), 20/11→23/11
     const R=carrega({dias:porDias('2026-10-26T06:00:00Z',seq)});
     const p=tem(R,'2sem');
-    return [[p.length===1&&p[0].ini==='2026-11-09T00:00','só as semanas 09/11–22/11 ficam com 1 semanal (infração)',p]];
+    return [[p.length===0,'o semanal de 14/11→16/11 pode contar na semana de 09/11: sem infração',p]];
+  });
+
+  caso('2 semanais em 2 semanas: só reduzidos continua a ser infração mesmo com escolha da semana',()=>{
+    const seq=[];const d=(n,x)=>{for(let i=0;i<n;i++){seq.push(...turno(540));if(i<n-1)seq.push([900,0])}seq.push([x,0])};
+    d(5,2160);d(5,2160);d(5,2160);d(5,2160);d(5,2160);seq.push(...turno(540));   // só semanais de 36h
+    const R=carrega({dias:porDias('2026-10-26T06:00:00Z',seq)});
+    return [[tem(R,'2sem').length>=1,'pares sem semanal regular continuam a dar infração',tem(R,'2sem')]];
   });
 
   // Agente de Cálculo (21/12/2026): turnos em horas absolutas (UTC) → sequência para porDias

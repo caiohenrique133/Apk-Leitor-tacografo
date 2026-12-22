@@ -1763,26 +1763,44 @@ function reduzidosSeguidos(){
   }
   return out;
 }
-/* art. 8.º/6: em cada duas semanas seguidas (seg–dom) — pelo menos 2 descansos semanais, 1 deles regular (≥ 45h).
-   Um descanso que passa de uma semana para a outra conta para o par em que cai. */
+/* art. 8.º/6: em cada duas semanas seguidas (seg–dom), pelo menos 2 descansos semanais, 1 deles regular (≥ 45h).
+   art. 8.º/9: um semanal que fica entre duas semanas conta numa delas, à escolha (não nas duas). A app escolhe,
+   para todo o histórico de uma vez, a semana de cada um desses descansos que deixa menos pares em falta
+   (decisão do dono de 22/12/2026). Uma paragem de várias semanas conta na semana em que começa e na semana em que acaba. */
 function paresSemanais(){
   const out=[];if(!ROWS.length)return out;
   const W=RESTS.filter(r=>r.weekly),SEM=10080,isentos=reduzidosSeguidos().filter(x=>x.ok);
   const seg=m=>{const d=new Date(L(m)*60000);d.setUTCHours(0,0,0,0);d.setUTCDate(d.getUTCDate()-((d.getUTCDay()+6)%7));return d.getTime()/60000};
   const k0=seg(ROWS[0].st)+SEM,kFim=seg(ULTREG||ROWS[ROWS.length-1].en);
-  for(let a=k0;a+2*SEM<=kFim;a+=SEM){   // só pares de semanas já terminadas
-    const b=a+2*SEM;
-    // art. 8.º/9: um semanal que fica entre duas semanas conta só numa. Decisão do dono: conta na semana em que ACABA
-    // (r.ini = fim do descanso = início do turno seguinte; r.fim = início do descanso)
-    const rs=W.filter(r=>L(r.ini)>=a&&L(r.ini)<b);
-    const sob=W.filter(r=>L(r.fim)<b&&L(r.ini)>a);
-    if(sob.some(r=>Math.min(L(r.ini),b)-Math.max(L(r.fim),a)>=7*1440))continue; // férias/paragem longa
-    const reg=rs.filter(r=>r.dur>=45*60).length;
-    if(rs.length>=2&&reg>=1)continue;
-    if(rs.length>=2&&isentos.some(x=>rs.includes(x.a)&&rs.includes(x.b)))continue; // 2 reduzidos seguidos permitidos (transporte internacional)
+  const N=Math.floor((kFim-k0)/SEM)-1;        // pares de semanas já terminadas: semanas i e i+1, i = 0…N-1
+  if(N<1)return out;
+  const wk=m=>Math.floor((L(m)-k0)/SEM);
+  // r.fim = início do descanso, r.ini = fim do descanso
+  const fixos=[],bnd={};
+  for(const r of W){const s0=wk(r.fim),e0=wk(r.ini);
+    if(e0===s0+1)bnd[s0]=r;
+    else if(e0>s0+1){fixos.push({r,w:s0});fixos.push({r,w:e0})}
+    else fixos.push({r,w:e0})}
+  const opts=k=>bnd[k]?['E','D']:['-'];     // E: conta na semana em que começa · D: na semana em que acaba
+  const membros=(i,cAnt,cSeg)=>{const m=fixos.filter(x=>x.w===i||x.w===i+1).map(x=>x.r);
+    if(bnd[i])m.push(bnd[i]);if(bnd[i-1]&&cAnt==='D')m.push(bnd[i-1]);if(bnd[i+1]&&cSeg==='E')m.push(bnd[i+1]);return m};
+  const paragem=i=>{const a=k0+i*SEM,b=a+2*SEM;return W.some(r=>L(r.fim)<b&&L(r.ini)>a&&Math.min(L(r.ini),b)-Math.max(L(r.fim),a)>=7*1440)};
+  const cumpre=(i,m)=>paragem(i)||(m.length>=2&&m.some(r=>r.dur>=45*60))||(m.length>=2&&isentos.some(x=>m.includes(x.a)&&m.includes(x.b)));
+  // programação dinâmica: o par i depende das escolhas nas fronteiras i-1 e i+1
+  let est=new Map();
+  for(const a of opts(-1))for(const b of opts(0))est.set(a+b,{custo:0,cam:[a,b]});
+  for(let k=0;k<N;k++){const nv=new Map();
+    for(const [,v] of est){const p=v.cam[v.cam.length-2],q=v.cam[v.cam.length-1];
+      for(const n of opts(k+1)){const c=v.custo+(cumpre(k,membros(k,p,n))?0:1),key=q+n,o=nv.get(key);
+        if(!o||c<o.custo)nv.set(key,{custo:c,cam:[...v.cam,n]})}}
+    est=nv}
+  let best=null;for(const [,v] of est)if(!best||v.custo<best.custo)best=v;
+  const ch=k=>best.cam[k+1];                // cam[0] é a fronteira -1
+  for(let i=0;i<N;i++){const m=membros(i,ch(i-1),ch(i+1));if(cumpre(i,m))continue;
+    const a=k0+i*SEM,b=a+2*SEM,reg=m.filter(r=>r.dur>=45*60).length;
     const per=dPT(dISO(new Date(a*60000)))+' – '+dPT(dISO(new Date((b-1440)*60000)));
-    out.push({ini:a,fim:b,n:rs.length,reg,per,
-      txt:'Semanas '+per+': '+(rs.length===0?'nenhum descanso semanal':rs.length+' descanso'+(rs.length>1?'s':'')+' semana'+(rs.length>1?'is':'l')+(reg?'':' e nenhum regular (≥ 45h)'))+' — em duas semanas seguidas são precisos 2, pelo menos 1 regular'});
+    out.push({ini:a,fim:b,n:m.length,reg,per,
+      txt:'Semanas '+per+': '+(m.length===0?'nenhum descanso semanal':m.length+' descanso'+(m.length>1?'s':'')+' semana'+(m.length>1?'is':'l')+(reg?'':' e nenhum regular (≥ 45h)'))+' — em duas semanas seguidas são precisos 2, pelo menos 1 regular'});
   }
   return out;
 }
