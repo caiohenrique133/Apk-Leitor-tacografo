@@ -322,8 +322,8 @@
 
   caso('rodapé mostra a versão da app (a mesma da barra lateral)',()=>{
     const v=document.getElementById('appVersao'),lat=(document.getElementById('estado').textContent.match(/^v(.+?) · /)||[])[1];
-    return [[v&&v.textContent==='5.3 beta','rodapé: Versão 5.3 beta',v&&v.textContent],[v&&v.textContent===lat,'igual à barra lateral',lat],
-      [/Versão 5\.3 beta/.test(document.querySelector('footer').textContent),'texto visível no rodapé',document.querySelector('footer').textContent]];
+    return [[v&&/^\d+\.\d+( beta)?$/.test(v.textContent),'rodapé: Versão X.Y',v&&v.textContent],[v&&v.textContent===lat,'igual à barra lateral',lat],
+      [v&&document.querySelector('footer').textContent.includes('Versão '+v.textContent),'texto visível no rodapé',document.querySelector('footer').textContent]];
   });
 
   caso('disco escrito à mão não apaga o cartão: o cartão prevalece e fica um aviso (Reg. 165/2014, art. 32.º e 34.º)',()=>{

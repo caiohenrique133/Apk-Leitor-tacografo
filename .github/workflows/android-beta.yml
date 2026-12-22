@@ -15,7 +15,7 @@ jobs:
     if: github.ref == 'refs/heads/beta'
     runs-on: ubuntu-latest
     env:
-      VERSAO_NOME: 5.3-beta.${{ github.run_number }}
+      VERSAO_NOME: 5.4-beta.${{ github.run_number }}
     steps:
       - uses: actions/checkout@v4
 
