@@ -319,6 +319,28 @@
       [/Versão 5\.3 beta/.test(document.querySelector('footer').textContent),'texto visível no rodapé',document.querySelector('footer').textContent]];
   });
 
+  caso('disco escrito à mão não apaga o cartão: o cartão prevalece e fica um aviso (Reg. 165/2014, art. 32.º e 34.º)',()=>{
+    // segunda 02/11: cartão com condução 06:00–10:00 e pausa 10:00–10:45; às 10:45 o cartão sai (atividade desconhecida)
+    // até terça 06:00. Disco de segunda: condução 09:00–13:00 e outros trabalhos 13:00–14:00 (09:00–10:45 choca com o cartão)
+    const fora={ins:false,known:false};
+    const dias=[{d:'2026-11-02',m:[['00:00',0],['06:00',3],['10:00',0],['10:45',0,fora]]},
+      {d:'2026-11-03',m:[['00:00',0,fora],['06:00',3],['08:00',0]]}];
+    S.man={};S.aus=[];RAW=[parseDDD(mkDDD({dias}))];
+    S.man['2026-11-02']={src:'Disco',ini:'09:00',fim:'14:00',modo:'blk',blocos:[{a:3,ini:'09:00',fim:'13:00'},{a:2,ini:'13:00',fim:'14:00'}]};
+    rebuild();const R=resumo();
+    const d=R.rows.find(x=>x.iso==='2026-11-02')||{};
+    const txt='Este registo manual sobrepõe-se ao cartão em 09:00–10:45; foi ignorado nessa parte.';
+    const doDisco=SEGS.filter(s=>s.t0>=Date.UTC(2026,10,2,6)/60000&&s.t1<=Date.UTC(2026,10,2,14)/60000);
+    const marcas=doDisco.every(s=>s.t1<=Date.UTC(2026,10,2,10,45)/60000?!s.man:s.man===true);
+    MDRAFT.d='2026-11-02';TAB='manual';render();const aba=document.getElementById('sec').innerHTML;
+    TAB='alertas';render();const al=document.getElementById('sec').innerHTML;
+    S.man={};MDRAFT=novoDraft();rebuild();
+    return [[d.cond==='6:15','condução 4:00 do cartão + 2:15 do disco (10:45–13:00)',d],[d.ot==='1:00','outros trabalhos do disco',d.ot],
+      [marcas,'horas do disco marcadas (man), as do cartão não',doDisco],
+      [tem(R,'sobrep').length===1&&tem(R,'sobrep')[0].g==='LEVE'&&tem(R,'sobrep')[0].det===txt,'aviso LEVE nas infrações',tem(R,'sobrep')],
+      [aba.includes(txt),'aviso na aba Discos',''],[al.includes(txt),'aviso nos alertas','']];
+  });
+
   g.correrCenarios=async function(filtro){
     const out=[];
     for(const c of C){if(filtro&&!c.nome.includes(filtro))continue;
