@@ -13,8 +13,8 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Tacógrafo">
 <meta name="format-detection" content="telephone=no">
-<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<!-- fontes locais (fonts/): a app não depende de servidores externos e abre igual sem rede -->
+<link rel="stylesheet" href="fonts/fonts.css">
 <script>
 /* modo claro/escuro — claro por defeito */
 (function(){var K='tacografo-theme',t;try{t=new URLSearchParams(location.search).get('theme')||localStorage.getItem(K)}catch(e){}
@@ -196,6 +196,9 @@ tr.sub td{color:var(--dim)}
 .alert.LEVE .g{color:var(--info)}.alert.GRAVE .g{color:var(--warn)}.alert.MUITO_GRAVE .g{color:#e8742c}.alert.MAXIMA .g{color:var(--bad)}
 .alert .lb{font-size:11px;color:var(--dim)}
 .empty{padding:40px 20px;text-align:center;color:var(--dim);border:1px dashed var(--line);border-radius:var(--r);background:var(--panel)}
+.aviso-oficial{border:1px solid var(--line);border-left:4px solid var(--amber);border-radius:var(--r);padding:10px 14px;margin:0 0 12px;font-size:12px;line-height:1.5;color:var(--dim)}
+.aviso-oficial b{color:var(--ink)}
+footer a{color:inherit}
 footer{margin:10px 26px 30px;font-size:11px;color:var(--dim);line-height:1.6;max-width:1280px}
 input.mini{width:76px;padding:4px 6px;font-family:var(--mono);text-align:right}
 input.obs{width:200px}
@@ -355,6 +358,8 @@ tr.aus-out td:first-child{box-shadow:inset 4px 0 0 var(--faint)}
   th{background:#eee;color:#333}
   section{display:none}section.print{display:block!important}
   .tag,.strip{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .aviso-oficial{display:block!important;border:1px solid #000;border-left:4px solid #000;color:#000;background:#fff;break-inside:avoid}
+  .aviso-oficial b{color:#000}
 }
 @media(prefers-reduced-motion:no-preference){
   .kpi,.card,.nav-item{transition:border-color .2s,background-color .15s}
@@ -398,6 +403,7 @@ tr.aus-out td:first-child{box-shadow:inset 4px 0 0 var(--faint)}
 <main id="main"></main>
 <footer>
   <span>Ferramenta pessoal de apoio · não substitui os registos oficiais do tacógrafo.</span>
+  <span class="noprint"> · <a href="#" id="lgLink" onclick="abreLegal();return false">Privacidade, termos e licenças</a></span>
 </footer>
 </div>
 </div>
@@ -468,20 +474,31 @@ function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&l
 /* ============ PARSER .DDD/.ESM (Anexo 1B/1C) ============ */
 function parseDDD(buf){
   const u=new Uint8Array(buf), dv=new DataView(buf);
-  const B={};let i=0;
+  // Cada bloco: FID (2 bytes) + appendix (1 byte) + tamanho (2 bytes) + dados (Reg. 2016/799, Anexo IC, Apêndice 7, DDP_041–046).
+  // appendix 00 = dados da DF Tachograph (1.ª geração) ou informação comum; 01 = assinatura desses dados;
+  // appendix 02 = dados da DF Tachograph_G2 (2.ª geração); 03 = assinatura desses dados.
+  const B={},B2={};let i=0;
   while(i+5<=u.length){
     const fid=(u[i]<<8|u[i+1]), app=u[i+2], ln=dv.getUint16(i+3);
     if(i+5+ln>u.length)break;
     if(app===0){(B[fid]=B[fid]||[]).push(buf.slice(i+5,i+5+ln))}
+    else if(app===2){(B2[fid]=B2[fid]||[]).push(buf.slice(i+5,i+5+ln))}
     i+=5+ln;
   }
   const txt=(ab,o,n)=>{let s='';const a=new Uint8Array(ab,o,n);for(const c of a)if(c>=32)s+=String.fromCharCode(c);return s.trim()};
   const t4=(ab,o)=>new DataView(ab).getUint32(o);
-  const out={days:[],vehicles:[],places:[],events:[],faults:[],controls:[],ident:null,dl:null,gen:B[0x0501]?(new Uint8Array(B[0x0501][0])[0]>=2?2:1):1};
-  if(B[0x0520]){const ab=B[0x0520][0];out.ident={card:txt(ab,1,16),ap:txt(ab,66,35),nome:txt(ab,102,35)}}
+  const temG2=Object.keys(B2).length>0;
+  const out={days:[],vehicles:[],places:[],events:[],faults:[],controls:[],ident:null,dl:null,gen:temG2?2:1,
+    g2:temG2?{lidos:[],ignorados:[]}:null};
+  // Identificação (EF 0520): CardIdentification + DriverCardHolderIdentification, iguais nas duas gerações.
+  const leIdent=ab=>ab.byteLength>=137?{card:txt(ab,1,16),ap:txt(ab,66,35),nome:txt(ab,102,35)}:null;
+  if(B[0x0520])out.ident=leIdent(B[0x0520][0]);
+  if(!out.ident&&B2[0x0520]){out.ident=leIdent(B2[0x0520][0]);if(out.ident)out.g2.lidos.push(0x0520)}
   if(B[0x050e])out.dl=t4(B[0x050e][0],0);
-  if(B[0x0504]){
-    const ab=B[0x0504][0], dv2=new DataView(ab);
+  // Atividades (EF 0504): o formato CardDriverActivity é o mesmo nas duas gerações (só muda o tamanho do buffer).
+  const leAtiv=ab=>{
+    if(ab.byteLength<4+12)return [];
+    const dv2=new DataView(ab);
     const pOld=dv2.getUint16(0), pNew=dv2.getUint16(2), N=ab.byteLength-4;
     const U8=new Uint8Array(ab);
     const rd=(off,n)=>{off=((off%N)+N)%N;const r=new Uint8Array(n);for(let k=0;k<n;k++)r[k]=U8[4+((off+k)%N)];return r};
@@ -515,8 +532,17 @@ function parseDDD(buf){
       if(off%N===pOld%N||!r.prev)break;
       off=((off-r.prev)%N+N)%N;
     }
-    out.days.push(...[...vistos.values()].sort((a,b)=>a.ts-b.ts));
+    return [...vistos.values()];
+  };
+  const dias=new Map();
+  if(B[0x0504])for(const d of leAtiv(B[0x0504][0]))dias.set(d.ts,d);
+  if(B2[0x0504]){
+    // junta os dias da 2.ª geração; se o mesmo dia existir nas duas, fica o que tem mais mudanças de atividade
+    let n=0;
+    for(const d of leAtiv(B2[0x0504][0])){const a=dias.get(d.ts);if(!a||d.ch.length>a.ch.length){dias.set(d.ts,d);n++}}
+    out.g2.lidos.push(0x0504);out.g2.diasNovos=n;
   }
+  out.days.push(...[...dias.values()].sort((a,b)=>a.ts-b.ts));
   if(B[0x0505]){
     const ab=B[0x0505][0],n=(ab.byteLength-2)/31|0,dv2=new DataView(ab);
     for(let k=0;k<n;k++){const o=2+k*31,f=dv2.getUint32(o+6);
@@ -533,6 +559,8 @@ function parseDDD(buf){
   evParse(0x0502,out.events);evParse(0x0503,out.faults);
   if(B[0x0508]){const ab=B[0x0508][0],u2=new Uint8Array(ab),dv2=new DataView(ab),t=dv2.getUint32(1);
     if(t>500000000)out.controls.push({tipo:u2[0],t,card:txt(ab,6,16),reg:txt(ab,24,14)});}
+  // blocos da 2.ª geração que ainda não interpretamos (tamanhos dos registos por confirmar na especificação)
+  if(temG2)out.g2.ignorados=Object.keys(B2).map(Number).filter(f=>!out.g2.lidos.includes(f)).sort((a,b)=>a-b);
   return out;
 }
 
@@ -830,6 +858,17 @@ async function selApp(){
   }
   return false;
 }
+/* aplicação de 2.ª geração (tacógrafo inteligente), AID do Anexo IC, Apêndice 2, TCS_37 */
+const AID_G2=[0xFF,0x53,0x4D,0x52,0x44,0x54];
+async function temAppG2(){ // só verifica se a DF Tachograph_G2 existe; não lê nada dela
+  try{
+    for(const p2 of [0x0C,0x00]){
+      const r=await apdu(new Uint8Array([0x00,0xA4,0x04,p2,0x06,...AID_G2]));
+      if(r.sw===0x9000)return true;
+    }
+  }catch(e){}
+  return false;
+}
 async function selEF(fid){
   for(const p2 of [0x0C,0x00]){
     const r=await apdu(new Uint8Array([0x00,0xA4,0x02,p2,0x02,fid>>8,fid&255]));
@@ -930,6 +969,10 @@ async function rdLerCartao(){
       await new Promise(s=>setTimeout(s,0));
     }
     if(!ficheiro.length)throw new Error('Não saiu nada do cartão.');
+    // depois de ler tudo como 1.ª geração: ver se o cartão também tem a aplicação de 2.ª geração
+    RD.g2=await temAppG2();
+    if(RD.g2)rlog('Este cartão é de 2.ª geração (tacógrafo inteligente). Por agora só são lidos os dados da parte de 1.ª geração.','warn');
+    else rlog('Cartão de 1.ª geração (sem aplicação de 2.ª geração).','dim');
     if(semAss)rlog(semAss+' ficheiro(s) sem assinatura digital — os dados estão cá, mas este .ddd não serve como cópia oficial.','warn');
     RD.ddd=ficheiro;
     const p=parseDDD(ficheiro.buffer.slice(ficheiro.byteOffset,ficheiro.byteOffset+ficheiro.byteLength));
@@ -1187,7 +1230,7 @@ function salarioMeses(){
 function eur(v){return (Math.round(v*100)/100).toFixed(2).replace('.',',')+' €'}
 
 /* ============ MOTOR: linha temporal global → turnos ============ */
-let DIAS_TRAB=new Set(),SEGS=[],SHIFTS=[],ROWS=[],RESTS=[],WEEKS=[],MONTHS={},BIPER=[],IDENT=null,DL=null,VEHS=[],CTRLS=[],EVTS=[],REINT=[],PLACES=[],UNK=[],ULTREG=0;
+let MANSOB=[],DIAS_TRAB=new Set(),SEGS=[],SHIFTS=[],ROWS=[],RESTS=[],WEEKS=[],MONTHS={},BIPER=[],IDENT=null,DL=null,VEHS=[],CTRLS=[],EVTS=[],REINT=[],PLACES=[],UNK=[],ULTREG=0;
 function rebuild(){
   const evMap=new Map(), distMap={};
   IDENT=null;DL=null;VEHS=[];CTRLS=[];EVTS=[];
@@ -1218,8 +1261,21 @@ function rebuild(){
   // (ex.: período noturno cortado pela meia-noite)
   {const M=[];for(const s of SEGS){const p=M[M.length-1];
     if(p&&p.a===s.a&&p.ins===s.ins&&p.t1===s.t0)p.t1=s.t1;else M.push(s)}SEGS=M}
-  // dias inseridos manualmente (discos): sobrepõem-se ao que existir na mesma hora
-  const MSEG=manualSegs();
+  // dias inseridos manualmente (discos): só preenchem horas sem dados do cartão (cartão retirado, atividade
+  // desconhecida ou sem registos). Onde o cartão esteve inserido, prevalece o cartão (Reg. 165/2014, art. 32.º e 34.º);
+  // a parte do disco que choca com o cartão é ignorada e fica em MANSOB para o aviso.
+  const MSEG=[];MANSOB=[];
+  {const CART=SEGS.filter(s=>s.ins);
+   for(const m of manualSegs()){
+     let pec=[m];
+     for(const c of CART){if(c.t1<=m.t0||c.t0>=m.t1)continue;
+       const t0=Math.max(c.t0,m.t0),t1=Math.min(c.t1,m.t1),u=MANSOB[MANSOB.length-1];
+       if(u&&u.dia===m.dia&&u.t1>=t0)u.t1=Math.max(u.t1,t1);else MANSOB.push({dia:m.dia,t0,t1});
+       pec=carve(pec,c.t0,c.t1)}
+     // uma pausa do disco cortada pelo cartão deixa de impedir a separação de turnos: decide o cartão
+     for(const p of pec){if(pec.length>1||p.t0!==m.t0||p.t1!==m.t1)delete p.nosplit;MSEG.push(p)}
+   }
+   MANSOB.sort((x,y)=>x.t0-y.t0);}
   PLACES=[...plMap.values()].sort((a,b)=>a.t-b.t);
   ULTREG=ev.length?ev[ev.length-1].t:0;
   // períodos com o cartão fora e atividade desconhecida (sem entrada manual ao voltar a inserir o cartão)
@@ -1308,7 +1364,7 @@ function rebuild(){
     else if(r.dentro>=11*60){r.status='DIÁRIO REGULAR'}
     else if(r.dentro>=9*60&&r.pausaMax>=3*60&&!r.est){r.status='DIÁRIO REGULAR';r.frac=true}
     else if(r.dentro>=9*60){r.status='DIÁRIO REDUZIDO';r.fracDuvida=r.est&&r.pausaMax>=3*60;red++}
-    else{r.status='INSUFICIENTE';red++}
+    else{r.status='INSUFICIENTE'} // menos de 9h não é «reduzido» (art. 4.º g): já é infração própria e não entra na contagem do art. 8.º/4
     r.cabe24=r.dentro>=(r.frac?9*60:11*60)||r.weekly&&r.dentro>=11*60; // descanso regular dentro das 24h
     r.excede24=r.dentro<9*60;                  // nem um reduzido coube nas 24h
     r.red=red;r.max3=red<=3?'OK':'EXCEDIDO';
@@ -1316,18 +1372,20 @@ function rebuild(){
       r.h144=lastWkEnd!=null?(r.fim-lastWkEnd):null;lastWkEnd=r.fim+r.dur*0}
     if(r.weekly)lastWkEnd=r.ini; // fim do descanso semanal = início do turno seguinte
   }
-  // compensação art. 8.º/6 (alocação do excedente dos descansos seguintes, mais antigo primeiro)
+  // compensação art. 8.º/6 e 8.º/7: a falta tem de ser gozada DE UMA SÓ VEZ, colada a um único descanso seguinte
+  // (o mais antigo que tenha excedente suficiente); bocados de vários descansos não se somam
   // excedente que pode compensar: acima de 45h num semanal regular, acima de 11h num descanso diário (um semanal reduzido não tem excedente)
   const surplus=RESTS.map(r=>r.dur>=45*60?r.dur-45*60:(r.dur>=24*60?0:(r.dur>=11*60?r.dur-11*60:0))).slice();
   for(let a=0;a<RESTS.length;a++){
     const r=RESTS[a];
     if(r.status!=='SEMANAL REDUZIDO')continue;
-    // prazo: fim da 3.ª semana a seguir à semana do descanso reduzido (domingo 24:00 UTC)
-    const d0=Math.floor(L(r.fim)/1440),dow0=(new Date(d0*86400000).getUTCDay()+6)%7;
+    // prazo: fim da 3.ª semana a seguir à semana do descanso reduzido (domingo 24:00 UTC). Um semanal que fica entre duas
+    // semanas conta só na semana em que ACABA (art. 8.º/9, decisão do dono) — r.ini é o fim do descanso, como em paresSemanais()
+    const d0=Math.floor(L(r.ini)/1440),dow0=(new Date(d0*86400000).getUTCDay()+6)%7;
     const dl=(d0-dow0+28)*1440; let need=r.falta;
     for(let b=a+1;b<RESTS.length&&need>0;b++){
       if(RESTS[b].ini>dl)break;
-      const use=Math.min(need,surplus[b]);need-=use;surplus[b]-=use;
+      if(surplus[b]>=need){surplus[b]-=need;need=0}
     }
     const dld=new Date((dl-1440)*60000);
     r.comp=need<=0?'COMPENSADO':('COMPENSAR '+hm(r.falta)+' ATÉ '+dPT(dISO(dld)));
@@ -1381,7 +1439,10 @@ function rebuild(){
     // média 4 meses (17 semanas a terminar nesta)
     // semanas com férias, licenças ou baixas contam (7 − dias ausentes) ÷ 7 de semana
     w.aus=ausNaSemana(w.k,AUSM,TRAB);
-    let s=0,n=0;for(let p=Math.max(0,ix-16);p<=ix;p++){s+=WEEKS[p].trab;n+=(7-(WEEKS[p].aus??ausNaSemana(WEEKS[p].k,AUSM,TRAB)))/7}
+    // só as semanas de CALENDÁRIO dentro das 17 (WEEKS não tem as semanas sem atividade nenhuma: não podem puxar semanas
+    // com mais de 4 meses — Diretiva 2002/15/CE art. 4.º a): média «num período de quatro meses»)
+    let s=0,n=0;for(let p=Math.max(0,ix-16);p<=ix;p++){if(Date.parse(w.k)-Date.parse(WEEKS[p].k)>=17*7*86400000)continue;
+      s+=WEEKS[p].trab;n+=(7-(WEEKS[p].aus??ausNaSemana(WEEKS[p].k,AUSM,TRAB)))/7}
     w.m4=n>0?s/n:0;
     // bissemanal = acumulado do período em curso (reinicia após descanso ≥ 45h)
     const lr=w.rows[w.rows.length-1]||(ix?{bi:WEEKS[ix-1].biIdx,biT:WEEKS[ix-1].bis,biC:WEEKS[ix-1].bisC}:{bi:0,biT:0,biC:0});
@@ -1449,8 +1510,11 @@ function paresSemanais(){
   const k0=seg(ROWS[0].st)+SEM,kFim=seg(ULTREG||ROWS[ROWS.length-1].en);
   for(let a=k0;a+2*SEM<=kFim;a+=SEM){   // só pares de semanas já terminadas
     const b=a+2*SEM;
-    const rs=W.filter(r=>L(r.fim)<b&&L(r.ini)>a);
-    if(rs.some(r=>Math.min(L(r.ini),b)-Math.max(L(r.fim),a)>=7*1440))continue; // férias/paragem longa
+    // art. 8.º/9: um semanal que fica entre duas semanas conta só numa. Decisão do dono: conta na semana em que ACABA
+    // (r.ini = fim do descanso = início do turno seguinte; r.fim = início do descanso)
+    const rs=W.filter(r=>L(r.ini)>=a&&L(r.ini)<b);
+    const sob=W.filter(r=>L(r.fim)<b&&L(r.ini)>a);
+    if(sob.some(r=>Math.min(L(r.ini),b)-Math.max(L(r.fim),a)>=7*1440))continue; // férias/paragem longa
     const reg=rs.filter(r=>r.dur>=45*60).length;
     if(rs.length>=2&&reg>=1)continue;
     const per=dPT(dISO(new Date(a*60000)))+' – '+dPT(dISO(new Date((b-1440)*60000)));
@@ -1459,11 +1523,42 @@ function paresSemanais(){
   }
   return out;
 }
+/* ============ MOTOR DE REGRAS (1.º passo) ============
+   Um só sítio decide SE há infração e com que GRAVIDADE. Quem mostra (buildAlerts → Alertas e semáforo da
+   Fiscalização; infracoes → lista «Infrações detetadas») só escreve o texto. Ainda ficam fora do motor:
+   os avisos preventivos (LEVE) de buildAlerts e as regras de infNovas() (país, entrada manual, trabalho noturno). */
+const LIM={condDia:10*60,condSem:56*60,cond2Sem:90*60,trabSem:60*60,media4m:48*60,extSem:2,reduzidos:3,intSemanal:144*60,descarga:28};
+const REGRA_LB={cond:'Reg. (CE) 561/2006, art. 6.º/1',ext:'Reg. (CE) 561/2006, art. 6.º/1',sem:'Reg. (CE) 561/2006, art. 6.º/2',
+  bis:'Reg. (CE) 561/2006, art. 6.º/3',cont:'Reg. (CE) 561/2006, art. 7.º',rep:'Reg. (CE) 561/2006, art. 8.º/2',red:'Reg. (CE) 561/2006, art. 8.º/4',
+  comp:'Reg. (CE) 561/2006, art. 8.º/6','2sem':'Reg. (CE) 561/2006, art. 8.º/6',144:'Reg. (CE) 561/2006, art. 8.º/6',
+  trab:'DL 84/2026, art. 21.º',m4:'DL 84/2026, art. 21.º',dl:'Reg. (UE) 165/2014, art. 33.º'};
+function motorRegras(){
+  const out=[],add=(k,g,o)=>out.push({k,g,lb:REGRA_LB[k],...o});
+  for(const r of ROWS)if(r.cond>LIM.condDia)add('cond','MUITO_GRAVE',{r});
+  for(const w of WEEKS){
+    if(w.ext10>LIM.extSem)add('ext','GRAVE',{w});
+    if(w.cond>LIM.condSem)add('sem','MUITO_GRAVE',{w});
+    if(w.trab>LIM.trabSem)add('trab','MUITO_GRAVE',{w});
+    if(w.m4>LIM.media4m)add('m4','MUITO_GRAVE',{w});
+  }
+  for(const w of WEEKS)if(w.cond2>LIM.cond2Sem)add('bis','MUITO_GRAVE',{w});
+  for(const r of RESTS){
+    if(r.status==='INSUFICIENTE'||(r.weekly&&r.excede24))add('rep',r.amp>15*60||r.weekly?'MUITO_GRAVE':(r.dur<7*60?'MAXIMA':'MUITO_GRAVE'),{r});
+    if(r.max3==='EXCEDIDO')add('red','MUITO_GRAVE',{r});
+    if(r.status==='SEMANAL REDUZIDO'&&!r.compOk)add('comp','GRAVE',{r});
+  }
+  for(const x of paresSemanais())add('2sem','GRAVE',{x});
+  const wk=RESTS.filter(r=>r.weekly);
+  for(let k=1;k<wk.length;k++){const gap=wk[k].fim-wk[k-1].ini;if(gap>LIM.intSemanal)add('144','MUITO_GRAVE',{a:wk[k-1],b:wk[k],gap})}
+  for(const c of condContinua())add('cont','GRAVE',{c});
+  if(DL){const dias=Math.floor(Date.now()/86400000-DL/86400);if(dias>LIM.descarga)add('dl','GRAVE',{dias})}
+  return out;
+}
 function buildAlerts(){
   const A=[];const add=(g,iso,scope,txt,lb)=>A.push({g,iso,scope,txt,lb});
+  // avisos preventivos e regras próprias desta lista
   for(const r of ROWS){
-    if(r.cond>10*60)add('MUITO_GRAVE',r.iso,'dia','Condução diária '+hm(r.cond)+' (> 10h)','Reg. 561/2006, art. 6.º/1');
-    else if(r.cond>9*60)add('LEVE',r.iso,'dia','Condução '+hm(r.cond)+' — extensão a 10h (máx. 2×/semana)','Reg. 561/2006, art. 6.º/1');
+    if(r.cond<=10*60&&r.cond>9*60)add('LEVE',r.iso,'dia','Condução '+hm(r.cond)+' — extensão a 10h (máx. 2×/semana)','Reg. 561/2006, art. 6.º/1');
     // limites definidos na aba Conta: amplitude pretendida e trabalho noturno
     {const c=C();
       if(c.ampMax&&c.ampMax!==13*60&&r.jornada>c.ampMax&&!(r.jornada>13*60&&c.ampMax<13*60))
@@ -1477,38 +1572,36 @@ function buildAlerts(){
     }
   }
   for(const w of WEEKS){
-    if(w.cond>56*60)add('MUITO_GRAVE',w.k,'semana','Condução semanal '+hm(w.cond)+' (> 56h)','Reg. 561/2006, art. 6.º/2');
-    if(w.trab>60*60)add('MUITO_GRAVE',w.k,'semana','Trabalho '+hm(w.trab)+' (> 60h)','DL 84/2026, art. 21.º');
-    else if(w.trab>=55*60)add('LEVE',w.k,'semana','Trabalho '+hm(w.trab)+' (55–60h) — margem '+hm(w.margem),'DL 84/2026, art. 21.º (aviso 80%+)');
+    if(w.trab>60*60)continue;
+    if(w.trab>=55*60)add('LEVE',w.k,'semana','Trabalho '+hm(w.trab)+' (55–60h) — margem '+hm(w.margem),'DL 84/2026, art. 21.º (aviso 80%+)');
     else if(w.trab>=48*60)add('LEVE',w.k,'semana','Trabalho '+hm(w.trab)+' — acima de 80% do limite de 60h','Aviso preventivo');
-    if(w.m4>48*60)add('MUITO_GRAVE',w.k,'semana','Média 4 meses '+hm(w.m4)+' (> 48h)','DL 84/2026, art. 21.º');
-    if(w.ext10>2)add('GRAVE',w.k,'semana',w.ext10+' dias com condução > 9h (máx. 2 extensões)','Reg. 561/2006, art. 6.º/1');
   }
-  const LIMB=S.bisLim||45*60;
-  for(const w of WEEKS){
-    const lbl='Semanas '+dPT(w.k2)+'–'+dPT(w.kEnd);
-    if(w.cond2>90*60)add('MUITO_GRAVE',w.k,'semana',lbl+': condução '+hm(w.cond2)+' (> 90h em duas semanas seguidas)','Reg. 561/2006, art. 6.º/3');
-    else if(w.cond2>=0.8*90*60)add('LEVE',w.k,'semana',lbl+': condução '+hm(w.cond2)+' — ≥ 80% do limite de 90h','Aviso preventivo');
-  }
-  for(const r of RESTS){
-    if(r.status==='INSUFICIENTE'){
-      if(r.amp>15*60)add('MUITO_GRAVE',r.iso,'dia','Jornada de '+hm(r.amp)+' — nas 24h a contar do início só sobraram '+hm(r.dentro)+' de descanso (mínimo 9h)','Reg. 561/2006, art. 8.º/2');
-      else add(r.dur<7*60?'MAXIMA':'MUITO_GRAVE',r.iso,'dia','Descanso após o turno: '+hm(r.dur)+' (< 9h)','Reg. 561/2006, art. 8.º/2');
-    }
-    else if(r.weekly&&r.excede24)add('MUITO_GRAVE',r.iso,'dia','Jornada de '+hm(r.amp)+' antes do descanso semanal — dentro das 24h só couberam '+hm(r.dentro)+' de descanso','Reg. 561/2006, art. 8.º/2');
-    else if(r.status==='DIÁRIO REDUZIDO')add('LEVE',r.iso,'dia',(r.amp>13*60?'Jornada de '+hm(r.amp)+': as 11h já não cabiam nas 24h — ':'')+'descanso reduzido de '+hm(r.dentro)+' dentro das 24h'+(r.fracDuvida?' (houve '+hm(r.pausaMax)+' de pausa no turno, mas o dia foi inserido por totais — passa-o a blocos para contar como fracionado)':''),'Reg. 561/2006, art. 8.º/2 e 8.º/4');
-    if(r.max3==='EXCEDIDO')add('MUITO_GRAVE',r.iso,'dia',r.red+'.º descanso reduzido desde o último semanal (máx. 3)','Reg. 561/2006, art. 8.º/4');
-    if(r.status==='SEMANAL REDUZIDO'&&!r.compOk)add('GRAVE',r.iso,'dia','Semanal reduzido — '+r.comp,'Reg. 561/2006, art. 8.º/6');
-  }
-  for(const x of paresSemanais())add('GRAVE',dISO(new Date(x.ini*60000)),'semana',x.txt,'Reg. 561/2006, art. 8.º/6');
-  const wk=RESTS.filter(r=>r.weekly);
-  for(let k=1;k<wk.length;k++){const gap=wk[k].fim-wk[k-1].ini;
-    if(gap>144*60)add('MUITO_GRAVE',wk[k].iso,'dia','Novo descanso semanal iniciado '+hm(gap)+' após o fim do anterior (> 144h / 6×24h)','Reg. 561/2006, art. 8.º/6');}
-  for(const c of condContinua())add('GRAVE',dISO(new Date(L(c.t)*60000)),'dia','Condução contínua '+hm(c.dur)+' sem pausa de 45 min','Reg. 561/2006, art. 7.º');
+  for(const w of WEEKS)if(w.cond2<=90*60&&w.cond2>=0.8*90*60)
+    add('LEVE',w.k,'semana','Semanas '+dPT(w.k2)+'–'+dPT(w.kEnd)+': condução '+hm(w.cond2)+' — ≥ 80% do limite de 90h','Aviso preventivo');
+  for(const r of RESTS)if(r.status==='DIÁRIO REDUZIDO')add('LEVE',r.iso,'dia',(r.amp>13*60?'Jornada de '+hm(r.amp)+': as 11h já não cabiam nas 24h — ':'')+'descanso reduzido de '+hm(r.dentro)+' dentro das 24h'+(r.fracDuvida?' (houve '+hm(r.pausaMax)+' de pausa no turno, mas o dia foi inserido por totais — passa-o a blocos para contar como fracionado)':''),'Reg. 561/2006, art. 8.º/2 e 8.º/4');
+  // infrações do motor de regras (nesta lista a citação aparece sem «(CE)»)
+  for(const x of motorRegras()){const lb=x.lb.replace('Reg. (CE) ','Reg. '),r=x.r,w=x.w;
+    switch(x.k){
+      case 'cond':add(x.g,r.iso,'dia','Condução diária '+hm(r.cond)+' (> 10h)',lb);break;
+      case 'sem':add(x.g,w.k,'semana','Condução semanal '+hm(w.cond)+' (> 56h)',lb);break;
+      case 'trab':add(x.g,w.k,'semana','Trabalho '+hm(w.trab)+' (> 60h)',lb);break;
+      case 'm4':add(x.g,w.k,'semana','Média 4 meses '+hm(w.m4)+' (> 48h)',lb);break;
+      case 'ext':add(x.g,w.k,'semana',w.ext10+' dias com condução > 9h (máx. 2 extensões)',lb);break;
+      case 'bis':add(x.g,w.k,'semana','Semanas '+dPT(w.k2)+'–'+dPT(w.kEnd)+': condução '+hm(w.cond2)+' (> 90h em duas semanas seguidas)',lb);break;
+      case 'rep':
+        if(r.weekly)add(x.g,r.iso,'dia','Jornada de '+hm(r.amp)+' antes do descanso semanal — dentro das 24h só couberam '+hm(r.dentro)+' de descanso',lb);
+        else if(r.amp>15*60)add(x.g,r.iso,'dia','Jornada de '+hm(r.amp)+' — nas 24h a contar do início só sobraram '+hm(r.dentro)+' de descanso (mínimo 9h)',lb);
+        else add(x.g,r.iso,'dia','Descanso após o turno: '+hm(r.dur)+' (< 9h)',lb);
+        break;
+      case 'red':add(x.g,r.iso,'dia',r.red+'.º descanso reduzido desde o último semanal (máx. 3)',lb);break;
+      case 'comp':add(x.g,r.iso,'dia','Semanal reduzido — '+r.comp,lb);break;
+      case '2sem':add(x.g,dISO(new Date(x.x.ini*60000)),'semana',x.x.txt,lb);break;
+      case '144':add(x.g,x.b.iso,'dia','Novo descanso semanal iniciado '+hm(x.gap)+' após o fim do anterior (> 144h / 6×24h)',lb);break;
+      case 'cont':add(x.g,dISO(new Date(L(x.c.t)*60000)),'dia','Condução contínua '+hm(x.c.dur)+' sem pausa de 45 min',lb);break;
+      case 'dl':add(x.g,dISO(new Date(DL*1000)),'geral','Última descarga do cartão há '+x.dias+' dias (prazo: 28)',lb);break;
+    }}
   for(const x of REINT)add('LEVE',dISO(new Date(L(x.t0)*60000)),'dia','Cartão retirado durante '+hm(x.t1-x.t0)+' registado como '+ACTN[x.a].toLowerCase()+' — tratado como descanso na análise (verifica a entrada manual)','Reg. 165/2014, art. 34.º');
   for(const x of infNovas())add(x.g,dISO(new Date(L(x.ini)*60000)),'dia',x.tit+' — '+x.det,x.lb);
-  if(DL){const dias=Math.floor(Date.now()/86400000-DL/86400);
-    if(dias>28)add('GRAVE',dISO(new Date(DL*1000)),'geral','Última descarga do cartão há '+dias+' dias (prazo: 28)','Reg. (UE) 165/2014, art. 33.º');}
   return A;
 }
 const GRAU={MAXIMA:0,MUITO_GRAVE:1,GRAVE:2,LEVE:3};
@@ -1583,7 +1676,7 @@ function nav(){
   $('#tabs').innerHTML=TABS.map(t=>`<button data-t="${t[0]}" class="nav-item ${TAB===t[0]?'on':''}" ${TAB===t[0]?'aria-current="page"':''}>${ico(t[0])}<span>${t[1]}</span></button>`).join('');
   $('#tabs').querySelectorAll('button').forEach(b=>b.onclick=()=>{TAB=b.dataset.t;gavetaFecha(true);render();scrollTo(0,0)});
   const tt=TABS.find(t=>t[0]===TAB);
-  $('#pgTitle').textContent=TAB==='ferias'?'Férias, licenças e baixas':tt?tt[1]:TAB==='reljornada'?'Relatório de jornada':'';
+  $('#pgTitle').textContent=TAB==='ferias'?'Férias, licenças e baixas':tt?tt[1]:TAB==='reljornada'?'Relatório de jornada':TAB==='legal'?'Privacidade e termos':'';
 }
 function strip(segs,st,en){
   const day0=Math.floor(L(st)/1440)*1440;let html='<div class="strip" title="00:00 → 24:00">',pos=0;
@@ -1622,8 +1715,8 @@ function render(){
   const P=S.perfil||{};
   if(IDENT)$('#hDriver').textContent=IDENT.nome+' '+IDENT.ap+' · cartão '+IDENT.card+(DL?' · descarga '+dPT(dISO(new Date(DL*1000))):'');
   else if(P.nome||P.cartao)$('#hDriver').textContent=[P.nome,P.ap].filter(Boolean).join(' ')+(P.cartao?' · cartão '+P.cartao:'')+(P.empresa?' · '+P.empresa:'');
-  if(!ROWS.length&&!['manual','leitor','conta','ferias'].includes(TAB)){M.innerHTML=empty();return}
-  const V={painel,registos,leitor,manual,jornada,lei84,descansos,destinos,extras,alertas,fisc,exportar,conta,ferias,reljornada:relJornada};
+  if(!ROWS.length&&!['manual','leitor','conta','ferias','legal'].includes(TAB)){M.innerHTML=empty();return}
+  const V={painel,registos,leitor,manual,jornada,lei84,descansos,destinos,extras,alertas,fisc,exportar,conta,ferias,legal,reljornada:relJornada};
   // com filtro: a aba vê só os registos do período (os originais são repostos logo a seguir)
   const PER=FILTRO_TABS.includes(TAB)?periodo():null;
   const O={R:ROWS,W:WEEKS,D:RESTS};let html;
@@ -1632,8 +1725,17 @@ function render(){
     if(PER){ROWS=ROWS.filter(r=>r.iso>=PER[0]&&r.iso<=PER[1]);WEEKS=WEEKS.filter(w=>w.kEnd>=PER[0]&&w.k<=PER[1]);RESTS=RESTS.filter(r=>r.iso>=PER[0]&&r.iso<=PER[1])}
     html=PER&&!ROWS.length&&TAB!=='manual'?`<div class="empty">Sem registos em ${esc(PER[2])}.</div>`:V[TAB]();
   }finally{ROWS=O.R;WEEKS=O.W;RESTS=O.D}
-  M.innerHTML=`<section class="on ${TAB==='fisc'||TAB==='reljornada'?'print':''}" id="sec">${html}</section>`;
+  const imp=TAB==='fisc'||TAB==='reljornada';
+  M.innerHTML=`<section class="on ${imp?'print':''}" id="sec">${imp?avisoNaoOficial():''}${html}</section>`;
   bind();
+}
+
+/* ---- aviso nas impressões / PDF: o dossier é feito pela app e não é um documento oficial ---- */
+function avisoNaoOficial(){
+  const man=ROWS.some(r=>r.man);
+  return `<div class="aviso-oficial" role="note"><b>Documento de apoio pessoal — não é um documento oficial.</b>
+  Gerado pela app Controle de Tacógrafo em ${new Date().toLocaleString('pt-PT').replace(',','')}, a partir dos ficheiros do cartão e das notas do utilizador.
+  Não substitui os registos do tacógrafo, as impressões do tacógrafo, o cartão de condutor nem as folhas de registo, e os cálculos podem conter erros.${man?' Inclui dias inseridos à mão pelo utilizador, que não vêm do cartão.':''}</div>`;
 }
 
 /* ---- Painel ---- */
@@ -1944,6 +2046,94 @@ function conta(){
     <div class="row"><label class="note" style="flex:1">Endereço do projeto<input id="nvUrl" value="${esc(N.url||'')}" placeholder="https://xxxx.supabase.co"></label></div>
     <div class="row"><label class="note" style="flex:1">Chave pública (anon)<input id="nvKey" value="${esc(N.key||'')}" placeholder="eyJhbGciOi..."></label></div>
     <div class="row"><button class="btn" id="nvSalvarCfg">Guardar ligação</button>${nvOk()?`<button class="btn danger" id="nvLimpaCfg">Remover ligação</button>`:''}</div>
+    <p class="note" style="margin:8px 0 0">Ao ligar a sincronização, uma cópia dos teus dados vai para este projeto na nuvem. Lê a <a href="#" onclick="abreLegal('priv');return false">política de privacidade</a>.</p>
+  </div>
+
+  <h2>Privacidade e termos</h2>
+  <div class="card">
+    <p class="note" style="margin:0 0 8px">Que dados a app guarda, onde ficam, os teus direitos e como apagar tudo. Também os termos de utilização e as licenças de terceiros.</p>
+    <div class="row" style="margin:0"><button class="btn" id="lgAbre" onclick="abreLegal()">Ver privacidade, termos e licenças</button></div>
+  </div>`;
+}
+
+/* ---- Privacidade, termos e licenças (abre a partir da aba Conta e do rodapé) ----
+   Textos de apoio escritos em linguagem simples; devem ser revistos por um jurista antes de serem dados como finais.
+   O contacto do responsável fica como marcador até o dono da app o preencher. */
+const LEGAL_VERSAO='19/12/2026 (rascunho v1)';
+const LEGAL_CONTACTO='[CONTACTO DO RESPONSÁVEL — a preencher pelo dono]';
+function abreLegal(sec){
+  TAB='legal';try{gavetaFecha(true)}catch(e){}render();
+  const el=sec&&document.getElementById('lg-'+sec);
+  if(el&&el.scrollIntoView)el.scrollIntoView();else scrollTo(0,0);
+}
+function legal(){
+  const L=(t)=>`<li style="margin:4px 0">${t}</li>`;
+  const ul=a=>`<ul style="margin:6px 0 0 18px;padding:0;line-height:1.55">${a.map(L).join('')}</ul>`;
+  const p=t=>`<p style="margin:8px 0;line-height:1.55">${t}</p>`;
+  return `<div class="card lg-topo"><b>Privacidade, termos e licenças</b>
+    <div class="note" style="margin-top:4px">Versão de ${LEGAL_VERSAO}. Em resumo: os teus dados ficam neste aparelho; só saem se tu ligares a sincronização, enviares um e-mail ou exportares ficheiros. A app é uma ajuda e não substitui o tacógrafo nem os documentos oficiais.</div>
+    <div class="row noprint" style="margin:10px 0 0">
+      <button class="btn" onclick="abreLegal('priv')">Política de privacidade</button>
+      <button class="btn" onclick="abreLegal('termos')">Termos de utilização</button>
+      <button class="btn" onclick="abreLegal('lic')">Licenças de terceiros</button>
+      <button class="btn" onclick="TAB='conta';render();scrollTo(0,0)">← Voltar à Conta</button></div></div>
+
+  <h2 id="lg-priv">Política de privacidade</h2>
+  <div class="card">
+    <b>1. Quem é responsável</b>
+    ${p(`A app não tem servidor próprio para guardar os teus dados: tudo o que carregas ou escreves fica guardado <b>no teu aparelho</b>. Para questões sobre a app e esta política: <b>${LEGAL_CONTACTO}</b>.`)}
+    ${p(`Se ligares a sincronização (ver ponto 4), os dados vão para o projeto na nuvem cujo endereço indicaste na aba Conta. Quem gere esse projeto é responsável pelos dados lá guardados.`)}
+    <b>2. Que dados a app trata</b>
+    ${ul([`Dados do cartão de condutor e dos ficheiros .ddd/.esm: nome, n.º do cartão, atividades (condução, trabalho, disponibilidade, descanso), horas, locais/países, matrículas, quilómetros e controlos registados.`,
+      `O que escreves tu: perfil (nome, empresa, matrícula, base, contacto), escala e contrato, notas, dias inseridos à mão (discos), destinos, extras, férias, licenças e faltas.`,
+      `Fotos dos discos, se as tirares ou carregares.`,
+      `Se usares a sincronização: o e-mail e a sessão da conta na nuvem.`])}
+    ${p(`<b>Ausências por doença:</b> marcar um período como baixa é um dado de saúde, que a lei protege de forma especial. Regista só as datas. Não escrevas diagnósticos, doenças ou outros detalhes médicos nas notas.`)}
+    <b>3. Onde ficam e durante quanto tempo</b>
+    ${p(`No armazenamento do navegador ou da app Android deste aparelho (localStorage e IndexedDB), separados por conta de condutor. Ficam lá até os apagares. A app não envia estatísticas de uso nem tem publicidade.`)}
+    <b>4. Sincronização na nuvem (opcional)</b>
+    ${p(`Está desligada até preencheres o endereço do projeto e entrares com e-mail e palavra-passe. Quando ligada, envia para esse projeto (serviço Supabase) uma cópia das tuas notas, perfil, contrato, ausências e, se a opção estiver marcada, os ficheiros do cartão. As fotos dos discos não são enviadas. Ao terminar a sessão, os dados continuam no aparelho e na nuvem.`)}
+    <b>5. Para que servem e com que base</b>
+    ${p(`Os dados servem só para te mostrar os teus tempos de condução, descansos, trabalho, horas extra e possíveis infrações, e para gerar os relatórios que pedires. Quando usas a app só para ti, isso é uso pessoal. A sincronização acontece porque tu a pedes, para teres os dados noutro aparelho.`)}
+    <b>6. Serviços de terceiros</b>
+    ${ul([`<b>Vercel</b> — aloja a app (a versão web e a app Android abrem-na a partir daí). Recebe dados técnicos de ligação, como o endereço IP e o tipo de navegador.`,
+      `<b>Google Fonts</b> (Google) — fornece os tipos de letra. Ao abrir a app, o teu aparelho liga-se aos servidores da Google, que recebem o endereço IP.`,
+      `<b>jsDelivr</b> — fornece a biblioteca usada para criar ficheiros Excel. O aparelho descarrega-a quando a app é instalada ou atualizada e quando exportas para Excel; o jsDelivr recebe o endereço IP.`,
+      `<b>Supabase</b> — só se ligares a sincronização (ponto 4).`,
+      `<b>A tua app de e-mail</b> — quando usas “Enviar por e-mail”, és tu que escolhes o destinatário e envias pela tua própria conta.`])}
+    ${p(`Estes serviços podem tratar dados fora da União Europeia, segundo as suas próprias políticas de privacidade.`)}
+    <b>7. Os teus direitos</b>
+    ${p(`Tens direito de acesso, retificação, apagamento, limitação, portabilidade e oposição (artigos 15.º a 21.º do RGPD — Regulamento (UE) 2016/679). Na prática, neste aparelho exerces quase todos sozinho:`)}
+    ${ul([`<b>Ver e corrigir:</b> todas as abas mostram os teus dados; o perfil corrige-se na aba Conta.`,
+      `<b>Levar os dados:</b> aba Exportar → Backup (JSON), Excel, CSV e ficheiros .ddd.`,
+      `<b>Apagar tudo neste aparelho:</b> aba Conta → Contas neste aparelho → ✕ (apaga notas, ficheiros do cartão e fotos dessa conta). Também podes limpar os dados do site no navegador ou desinstalar a app Android.`,
+      `<b>Apagar da nuvem:</b> pede-o a quem gere o projeto de sincronização. A app ainda não tem um botão para isso.`])}
+    ${p(`Se achares que os teus dados não foram bem tratados, podes apresentar queixa à Comissão Nacional de Proteção de Dados (CNPD), a autoridade de controlo em Portugal (artigo 77.º do RGPD).`)}
+    <b>8. Dados de outras pessoas</b>
+    ${p(`Se carregares ficheiros ou criares contas de outros condutores neste aparelho, és tu que tens de garantir que eles sabem e concordam.`)}
+    <b>9. Alterações</b>
+    ${p(`Esta política pode mudar quando a app mudar. A data da versão aparece no topo desta página.`)}
+  </div>
+
+  <h2 id="lg-termos">Termos de utilização</h2>
+  <div class="card">
+    ${ul([`<b>Ferramenta de apoio.</b> A app ajuda-te a acompanhar os teus tempos. Não é um tacógrafo, não é um aparelho homologado e não substitui o tacógrafo, o cartão de condutor, as impressões do tacógrafo, as folhas de registo (discos) nem qualquer documento oficial.`,
+      `<b>Não é documento oficial.</b> Os relatórios, o Dossier PDF e as exportações são feitos pela app a partir dos teus dados. Não têm valor de prova oficial e não substituem os registos que tens de apresentar numa fiscalização.`,
+      `<b>Os cálculos podem ter erros.</b> A leitura dos ficheiros e as regras (Reg. (CE) 561/2006, Reg. (UE) 165/2014, DL 84/2026 e outras) foram programadas com cuidado, mas podem ter falhas, estar desatualizadas ou não cobrir o teu caso. Em caso de dúvida, confirma no tacógrafo, junto da empresa ou de uma entidade competente.`,
+      `<b>A responsabilidade é do condutor.</b> Cumprir os tempos de condução e descanso, usar corretamente o tacógrafo e guardar os registos é obrigação tua (e da empresa). A app não decide por ti.`,
+      `<b>Dias inseridos à mão.</b> Os dados que escreves na aba Discos são da tua responsabilidade e devem corresponder aos registos reais. Não uses a app para criar ou alterar registos que não correspondam à verdade: falsificar registos de tempo de condução é uma infração grave.`,
+      `<b>Salários e horas extra</b> são estimativas para te orientares e não substituem o recibo de vencimento, o contrato ou o acordo coletivo aplicável.`,
+      `<b>Cópias de segurança.</b> Os dados estão no teu aparelho; se o perderes ou limpares o navegador, perdes os dados. Faz backups regulares (aba Exportar).`,
+      `<b>Sem garantias.</b> A app é fornecida tal como está, sem garantia de funcionamento contínuo ou sem erros, nos limites permitidos pela lei.`,
+      `<b>Direitos de autor.</b> O código, o desenho e os ícones da app pertencem ao autor (todos os direitos reservados). As bibliotecas e tipos de letra de terceiros têm as suas próprias licenças (ver abaixo).`])}
+  </div>
+
+  <h2 id="lg-lic">Licenças de terceiros</h2>
+  <div class="card">
+    ${ul([`<b>xlsx-js-style 1.2.0</b> (inclui SheetJS Community Edition 0.18.5) — criação de ficheiros Excel. Licença Apache 2.0. Copyright (C) 2012-present SheetJS LLC; xlsx-js-style por gitbrent. <span class="note">https://www.apache.org/licenses/LICENSE-2.0</span>`,
+      `<b>Barlow Condensed</b> — tipo de letra. SIL Open Font License 1.1. Copyright 2017 The Barlow Project Authors (https://github.com/jpt/barlow). <span class="note">https://openfontlicense.org</span>`,
+      `<b>IBM Plex Sans</b> e <b>IBM Plex Mono</b> — tipos de letra. SIL Open Font License 1.1. Copyright © 2017 IBM Corp. com o nome reservado “Plex”. <span class="note">https://openfontlicense.org</span>`])}
+    ${p(`<span class="note">As ferramentas usadas só para preparar a versão publicada (minificação e ofuscação do código) não fazem parte da app que corre no teu aparelho.</span>`)}
   </div>`;
 }
 
@@ -2243,7 +2433,7 @@ function manual(){
     return `<tr><td>${dPT(d)}</td><td>${esc(m.src||'Disco')}</td>
     <td class="t">${esc(m.ini)} → ${esc(m.fim)}</td><td class="t">${hm(manJorn(m))}</td><td class="t">${hm(manCond(m))}</td>
     <td>${m.modo==='blk'?'<span class="tag info">BLOCOS</span>':'<span class="tag dim">TOTAIS</span>'}</td>
-    <td class="note" style="white-space:normal;max-width:180px">${esc(S.obs[d]||'')}</td>
+    <td class="note" style="white-space:normal;max-width:180px">${esc(S.obs[d]||'')}${manSobTexto(d)?'<div class="tag warn" style="white-space:normal">'+manSobTexto(d)+'</div>':''}</td>
     <td>${fotosDia(d).length?`<button class="btn fDia" data-f="${fotosDia(d)[0].id}" aria-label="Ver fotos do disco">📷 ${fotosDia(d).length}</button>`:''}</td>
     <td class="noprint"><button class="btn mEd" data-d="${d}">✎ Editar</button> <button class="btn danger mDel" data-d="${d}">✕</button></td></tr>`}).join('');
   const blocos=(D.blocos||[]).map((b,i)=>`<div class="row" style="margin:6px 0">
@@ -2259,7 +2449,8 @@ function manual(){
       <label class="note">Início <input type="time" data-m="ini" value="${esc(D.ini)}"></label>
       <label class="note">Fim <input type="time" data-m="fim" value="${esc(D.fim)}"></label>
     </div>
-    ${conflito?'<div class="alert GRAVE"><span class="g">ATENÇÃO</span> · Já existem dados do cartão nesse dia. Se guardares, o período indicado substitui o que está no cartão nessas horas.</div>':''}
+    ${conflito?'<div class="alert GRAVE"><span class="g">ATENÇÃO</span> · Já existem dados do cartão nesse dia. Nas horas em que o cartão tem registos, conta o cartão: o que escreveres para essas horas é ignorado e fica um aviso.</div>':''}
+    ${D.d&&manSobTexto(D.d)?'<div class="alert LEVE"><span class="g">LEVE</span> · '+manSobTexto(D.d)+'</div>':''}
     <div class="row">
       <label class="note">Modo
       <select data-m="modo"><option value="tot" ${D.modo!=='blk'?'selected':''}>Totais do dia</option><option value="blk" ${D.modo==='blk'?'selected':''}>Blocos (hora a hora)</option></select></label>
@@ -2308,7 +2499,9 @@ function lei84(){
   const pct=Math.min(cur.trab/(60*60)*100,100);
   const LIMB=S.bisLim||45*60;
   const pa=BIPER.length?BIPER[BIPER.length-1]:null;          // período bissemanal em curso
-  const pctB=pa?Math.min(pa.cond/(90*60)*100,100):0;
+  // limite legal das 90 h: condução em duas semanas FIXAS seguidas (art. 6.º/3) — semana anterior + semana atual.
+  // O período «entre descansos ≥ 45h» (BIPER) é só informativo: não serve para a margem nem para a barra.
+  const marg90=90*60-cur.cond2,pctB=Math.max(0,Math.min(cur.cond2/(90*60)*100,100));
   const rows=WEEKS.map(w=>`<tr><td>${dPT(w.k)}</td><td>${dPT(w.kEnd)}</td><td class="t">${w.diasT}</td>
     <td class="t"><b>${hm(w.trab)}</b><div class="bar ${w.trab>60*60?'bad':w.trab>=48*60?'warn':''}" style="margin-top:3px;width:90px"><i style="width:${Math.min(w.trab/(60*60)*100,100)}%"></i></div></td>
     <td class="t">${hm(w.jorn)}</td><td class="t">${hm(w.m4)}</td><td class="t">${hm(w.margem)}</td>
@@ -2333,8 +2526,8 @@ function lei84(){
     ${kpi('Margem até 60h',hm(cur.margem),cur.margem<5*60?'bad':cur.margem<12*60?'warn':'ok')}
     ${kpi('Bissemanal atual',hm(cur.tot2),'',dPT(cur.k2).slice(0,5)+'–'+dPT(cur.kEnd).slice(0,5)+' · Cond '+hm(cur.cond2)+' + OT '+hm(cur.ot2)+' + Disp '+hm(cur.disp2))}
     ${kpi('Condução 2 semanas (lei)',hm(cur.cond2),cur.cond2>90*60?'bad':cur.cond2>=0.8*90*60?'warn':'ok','semana anterior + atual · limite 90h')}
-    ${kpi('Condução na bissemanal',pa?hm(pa.cond):'—',pa&&pa.cond>90*60?'warn':'','entre descansos ≥ '+hm(LIMB))}
-    ${kpi('Margem até 90h',pa?hm(pa.margem):'—',pa&&pa.margem<0?'bad':pa&&pa.margem<10*60?'warn':'ok')}
+    ${kpi('Condução na bissemanal',pa?hm(pa.cond):'—','','entre descansos ≥ '+hm(LIMB)+' · informativo (não é o limite legal)')}
+    ${kpi('Margem até 90h',hm(marg90),marg90<0?'bad':marg90<10*60?'warn':'ok','condução: semana anterior + atual (art. 6.º/3)')}
     ${kpi('Dias trabalhados (2 semanas)',cur.diasT2+' dias',cur.diasT2>12?'warn':'',dPT(cur.k2).slice(0,5)+'–'+dPT(cur.kEnd).slice(0,5)+' · esta semana '+cur.diasT)}
     ${kpi('Dias na bissemanal',pa?pa.diasTrab+' / '+pa.span:'—',pa&&pa.span>14?'warn':'',pa?'trabalhados / corridos · '+pa.dias+' turno'+(pa.dias===1?'':'s'):'')}
     ${kpi('Média 4 meses',hm(cur.m4),cur.m4>48*60?'bad':cur.m4>0.8*48*60?'warn':'ok','limite 48h')}
@@ -2342,9 +2535,10 @@ function lei84(){
     ${kpi('Pior semana',hm(worst.trab),'',dPT(worst.k))}</div>
   <div class="card"><div class="note" style="margin-bottom:6px">Progresso da semana atual até às 60h ${pct>=80?'<span class="tag warn">≥ 80% — atenção</span>':''}</div>
   <div class="bar ${pct>=100?'bad':pct>=80?'warn':''}"><i style="width:${pct}%"></i></div>
-  <div class="note" style="margin:10px 0 6px">Progresso da bissemanal em curso até às 90h de condução ${pctB>=80?'<span class="tag warn">≥ 80% — atenção</span>':''}</div>
+  <div class="note" style="margin:10px 0 6px">Progresso das duas semanas (anterior + atual) até às 90h de condução ${pctB>=80?'<span class="tag warn">≥ 80% — atenção</span>':''}</div>
   <div class="bar ${pctB>=100?'bad':pctB>=80?'warn':''}"><i style="width:${pctB}%"></i></div></div>
   <h2>Períodos bissemanais — entre descansos ≥ ${hm(LIMB)}</h2>
+  <div class="note">Informativo. O limite legal de 90 h de condução conta-se em cada duas semanas fixas seguidas (segunda a domingo), como no quadro acima (Reg. (CE) 561/2006, art. 6.º/3).</div>
   <div class="row noprint"><label class="note">Descanso que fecha a bissemanal:</label>
     <select id="bisLim"><option value="2700" ${LIMB===2700?'selected':''}>≥ 45:00</option><option value="2701" ${LIMB===2701?'selected':''}>&gt; 45:00 (45:01)</option></select></div>
   <div class="tw"><table><tr><th>#</th><th>Início</th><th>Fim</th><th>Dias trabalhados</th><th>Turnos</th><th>Dias corridos</th><th>Condução</th><th>Margem 90h</th><th>Trabalho</th><th>Jornada</th><th>Fechado por</th><th>Estado</th></tr>${prows}</table></div>
@@ -2444,7 +2638,8 @@ function ferias(){
       <label class="note">Até <input type="date" data-a="fim" value="${esc(D.fim)}"></label>
       <span class="chip" id="aChip" ${nd.length?'':'hidden'}>${ausChipTxt(nd)}</span>
     </div>
-    <div class="row"><label class="note" style="flex:1">Nota <input class="obs" data-a="nota" value="${esc(D.nota)}" placeholder="ex.: n.º do certificado de incapacidade" style="width:100%"></label></div>
+    <div class="row"><label class="note" style="flex:1">Nota <input class="obs" data-a="nota" value="${esc(D.nota)}" placeholder="ex.: referência interna (sem dados médicos)" style="width:100%"></label></div>
+    <div class="row"><span class="note">Baixas são dados de saúde: regista só as datas e não escrevas diagnósticos ou detalhes médicos na nota.</span></div>
     <div class="row"><button class="btn amber" id="aSave">${D.id?'Guardar alterações':'Guardar'}</button><button class="btn" id="aNew">Limpar</button></div>
   </div>
 
@@ -2517,7 +2712,7 @@ const xFiltra=X=>{const P=periodo();return X.filter(x=>(!P||(x.iso>=P[0]&&x.iso<
 async function extrasExcel(btn){
   const V=xFiltra(extraRows());if(!V.length){alert('Não há dias extra com estes filtros.');return}
   btn.disabled=true;
-  try{await carregaXLSX()}catch(e){btn.disabled=false;alert('Sem ligação para carregar a biblioteca Excel. Tenta outra vez com internet.');return}
+  try{await carregaXLSX()}catch(e){btn.disabled=false;alert('Não foi possível carregar a biblioteca Excel. Fecha e volta a abrir a app e tenta outra vez.');return}
   try{
     const tot=V.reduce((s,x)=>s+xValor(x),0),por=V.filter(x=>x.pago!=='Sim').reduce((s,x)=>s+xValor(x),0);
     const fPag=XPAG==='sim'?'só pagos':XPAG==='nao'?'só não pagos':'pagos e não pagos';
@@ -2626,8 +2821,18 @@ function segNoturno(t0,t1){ // minutos de trabalho (condução + outros trabalho
     for(let d=-1;d<=1;d++){const base=Math.floor(a0/1440)*1440+d*1440;let a=base+ni,b=base+nf;if(b<=a)b+=1440;tot+=Math.max(0,Math.min(a1,b)-Math.max(a0,a))}}
   return tot;
 }
+// texto do aviso de um disco (S.man[d]) que choca com horas em que o cartão tem dados
+function manSobTexto(d){
+  const l=MANSOB.filter(x=>x.dia===d);if(!l.length)return '';
+  return 'Este registo manual sobrepõe-se ao cartão em '+l.map(x=>clk(L(x.t0))+'–'+clk(L(x.t1))).join(', ')+'; foi ignorado nessa parte.';
+}
 function infNovas(){ // regras que só esta lista acrescenta
   const out=[],c=C();
+  // discos escritos à mão que chocam com o cartão: o cartão prevalece, o aviso fica
+  for(const d of [...new Set(MANSOB.map(x=>x.dia))]){const l=MANSOB.filter(x=>x.dia===d);
+    out.push({k:'sobrep',g:'LEVE',tit:'Registo manual (disco) sobreposto ao cartão',ini:l[0].t0,fim:l[l.length-1].t1,
+      det:manSobTexto(d),lb:'Reg. (UE) 165/2014, art. 32.º e 34.º',
+      info:'Nas horas em que o cartão tem registos, a app usa o cartão. O que escreveste à mão para essas horas não entra nas contas. Confirma o dia '+dPT(d)+' na aba Discos.'})}
   for(const u of UNK)out.push({k:'manual',g:'LEVE',tit:'Falta entrada manual de dados',ini:u.t0,fim:u.t1,
     det:'Não indicaste a atividade enquanto o cartão esteve fora ('+hm(u.t1-u.t0)+') quando voltaste a inserir o cartão.',
     lb:'Reg. (UE) 165/2014, art. 34.º/3',info:'Ao voltar a inserir o cartão, o tacógrafo pergunta o que fizeste enquanto esteve fora (normalmente repouso). Sem essa resposta o período fica «desconhecido» no cartão.'});
@@ -2652,37 +2857,34 @@ function infNovas(){ // regras que só esta lista acrescenta
 function infracoes(){
   const L_=[...infNovas()];const add=o=>L_.push(o);
   const dia0=iso=>Date.parse(iso+'T00:00:00Z')/60000;
-  for(const r of ROWS)if(r.cond>600)add({k:'cond',g:'MUITO_GRAVE',tit:'Condução diária superior a 10 horas',ini:r.st,fim:r.en,det:'Condução '+hm(r.cond)+' (10:00)',lb:'Reg. (CE) 561/2006, art. 6.º/1',info:'A condução diária não pode passar de 9 h, ou de 10 h no máximo duas vezes por semana.'});
-  for(const w of WEEKS){
-    if(w.ext10>2)add({k:'ext',g:'GRAVE',tit:'Mais de 2 extensões da condução diária a 10 h na semana',ini:dia0(w.k),fim:dia0(w.kEnd)+1440,dias:1,det:w.ext10+' dias com condução acima de 9 h (2)',lb:'Reg. (CE) 561/2006, art. 6.º/1',info:'A condução diária pode chegar às 10 h só duas vezes por semana.'});
-    if(w.cond>56*60)add({k:'sem',g:'MUITO_GRAVE',tit:'Condução semanal superior a 56 horas',ini:dia0(w.k),fim:dia0(w.kEnd)+1440,dias:1,det:'Condução '+hm(w.cond)+' (56:00)',lb:'Reg. (CE) 561/2006, art. 6.º/2',info:'A condução semanal não pode passar de 56 h.'});
-    if(w.trab>60*60)add({k:'trab',g:'MUITO_GRAVE',tit:'Tempo de trabalho semanal superior a 60 horas',ini:dia0(w.k),fim:dia0(w.kEnd)+1440,dias:1,det:'Trabalho '+hm(w.trab)+' (60:00)',lb:'DL 84/2026, art. 21.º',info:'O tempo de trabalho semanal não pode passar de 60 h.'});
-    if(w.m4>48*60)add({k:'m4',g:'MUITO_GRAVE',tit:'Média de trabalho de 4 meses superior a 48 horas',ini:dia0(w.k),fim:dia0(w.kEnd)+1440,dias:1,det:'Média '+hm(w.m4)+' (48:00)',lb:'DL 84/2026, art. 21.º',info:'A média semanal de trabalho em 4 meses não pode passar de 48 h.'});
-  }
-  for(const w of WEEKS)if(w.cond2>90*60)add({k:'bis',g:'MUITO_GRAVE',tit:'Condução em duas semanas consecutivas superior a 90 horas',ini:dia0(w.k2),fim:dia0(w.kEnd)+1440,dias:1,det:'Condução '+hm(w.cond2)+' (90:00)',lb:'Reg. (CE) 561/2006, art. 6.º/3',info:'Em duas semanas seguidas a condução não pode passar de 90 h.'});
-  for(const c of condContinua())add({k:'cont',g:'GRAVE',tit:'Condução contínua superior a 4h30 sem pausa',ini:c.t,fim:null,det:'Condução '+hm(c.dur)+' (4:30)',lb:'Reg. (CE) 561/2006, art. 7.º',info:'Depois de 4h30 de condução é obrigatória uma pausa de 45 min (ou 15 min + 30 min, por esta ordem).'});
-  for(const r of RESTS){
-    if(r.status==='INSUFICIENTE'||(r.weekly&&r.excede24)){
-      const frac=r.pausaMax>=180,tarde=r.dentro<r.dur;
-      add({k:'rep',g:r.amp>15*60||r.weekly?'MUITO_GRAVE':(r.dur<7*60?'MAXIMA':'MUITO_GRAVE'),
-        tit:frac?'Período de repouso diário descontínuo insuficiente (menos de 3+9 h)':'Período de repouso diário insuficiente (menos de 9 h)',
-        ini:r.fim,fim:r.ini,det:tarde?'Período de descanso iniciado muito tarde '+hm(r.dentro)+'/'+hm(r.dur)+' (9:00)':'Descanso de '+hm(r.dur)+' (9:00)',
-        lb:frac?'Reg. (CE) 561/2006, art. 4.º g) e 8.º/2':'Reg. (CE) 561/2006, art. 8.º/2',
-        info:frac?'Com uma pausa de pelo menos 3 h no turno, o repouso pode ser dividido em 3 h + 9 h, mas as 9 h têm de caber dentro das 24 h a contar do início do turno.':'Dentro das 24 h a contar do início do turno tem de caber um repouso de pelo menos 9 h (reduzido) ou 11 h (normal).'});}
-    if(r.max3==='EXCEDIDO')add({k:'red',g:'MUITO_GRAVE',tit:'Mais de 3 repousos diários reduzidos entre repousos semanais',ini:r.fim,fim:r.ini,det:r.red+'.º repouso reduzido (3)',lb:'Reg. (CE) 561/2006, art. 8.º/4',info:'Entre dois repousos semanais só podem existir 3 repousos diários reduzidos.'});
-    if(r.status==='SEMANAL REDUZIDO'&&!r.compOk)add({k:'comp',g:'GRAVE',tit:'Compensação de repouso semanal reduzido em falta',ini:r.fim,fim:r.ini,det:r.comp||('Semanal de '+hm(r.dur)),lb:'Reg. (CE) 561/2006, art. 8.º/6',info:'A diferença de um repouso semanal reduzido tem de ser compensada de uma só vez até ao fim da terceira semana seguinte.'});
-  }
-  for(const x of paresSemanais())add({k:'2sem',g:'GRAVE',tit:'Repousos semanais insuficientes em duas semanas consecutivas',ini:x.ini,fim:x.fim,dias:1,
-    det:(x.n?x.n+' repouso'+(x.n>1?'s':'')+' semana'+(x.n>1?'is':'l'):'Nenhum repouso semanal')+(x.n&&!x.reg?', nenhum regular':'')+' (2, pelo menos 1 regular)',lb:'Reg. (CE) 561/2006, art. 8.º/6',
-    info:'Em cada duas semanas seguidas (segunda a domingo) tem de haver pelo menos dois repousos semanais: dois regulares (≥ 45 h) ou um regular e um reduzido (≥ 24 h).'});
-  const wk=RESTS.filter(r=>r.weekly);
-  for(let k=1;k<wk.length;k++){const gap=wk[k].fim-wk[k-1].ini;
-    if(gap>144*60)add({k:'144',g:'MUITO_GRAVE',tit:'Repouso semanal iniciado tarde (mais de 6 períodos de 24 h)',ini:wk[k-1].ini,fim:wk[k].fim,det:'Intervalo '+hm(gap)+' (144:00)',lb:'Reg. (CE) 561/2006, art. 8.º/6',info:'O repouso semanal tem de começar o mais tardar 6 períodos de 24 h depois do fim do anterior.'});}
-  if(DL){const d=Math.floor(Date.now()/86400000-DL/86400);
-    if(d>28)add({k:'dl',g:'GRAVE',tit:'Descarga do cartão fora do prazo',ini:DL/60,fim:null,det:'Última descarga há '+d+' dias (28)',lb:'Reg. (UE) 165/2014, art. 33.º',info:'Os dados do cartão têm de ser descarregados pelo menos a cada 28 dias.'});}
+  const semana=w=>({ini:dia0(w.k),fim:dia0(w.kEnd)+1440,dias:1});
+  // a decisão (há infração? que gravidade?) vem do motor de regras; aqui só se escreve o texto
+  for(const x of motorRegras()){const r=x.r,w=x.w,g=x.g,lb=x.lb;
+    switch(x.k){
+      case 'cond':add({k:'cond',g,tit:'Condução diária superior a 10 horas',ini:r.st,fim:r.en,det:'Condução '+hm(r.cond)+' (10:00)',lb,info:'A condução diária não pode passar de 9 h, ou de 10 h no máximo duas vezes por semana.'});break;
+      case 'ext':add({k:'ext',g,tit:'Mais de 2 extensões da condução diária a 10 h na semana',...semana(w),det:w.ext10+' dias com condução acima de 9 h (2)',lb,info:'A condução diária pode chegar às 10 h só duas vezes por semana.'});break;
+      case 'sem':add({k:'sem',g,tit:'Condução semanal superior a 56 horas',...semana(w),det:'Condução '+hm(w.cond)+' (56:00)',lb,info:'A condução semanal não pode passar de 56 h.'});break;
+      case 'trab':add({k:'trab',g,tit:'Tempo de trabalho semanal superior a 60 horas',...semana(w),det:'Trabalho '+hm(w.trab)+' (60:00)',lb,info:'O tempo de trabalho semanal não pode passar de 60 h.'});break;
+      case 'm4':add({k:'m4',g,tit:'Média de trabalho de 4 meses superior a 48 horas',...semana(w),det:'Média '+hm(w.m4)+' (48:00)',lb,info:'A média semanal de trabalho em 4 meses não pode passar de 48 h.'});break;
+      case 'bis':add({k:'bis',g,tit:'Condução em duas semanas consecutivas superior a 90 horas',ini:dia0(w.k2),fim:dia0(w.kEnd)+1440,dias:1,det:'Condução '+hm(w.cond2)+' (90:00)',lb,info:'Em duas semanas seguidas a condução não pode passar de 90 h.'});break;
+      case 'cont':add({k:'cont',g,tit:'Condução contínua superior a 4h30 sem pausa',ini:x.c.t,fim:null,det:'Condução '+hm(x.c.dur)+' (4:30)',lb,info:'Depois de 4h30 de condução é obrigatória uma pausa de 45 min (ou 15 min + 30 min, por esta ordem).'});break;
+      case 'rep':{const frac=r.pausaMax>=180,tarde=r.dentro<r.dur;
+        add({k:'rep',g,
+          tit:frac?'Período de repouso diário descontínuo insuficiente (menos de 3+9 h)':'Período de repouso diário insuficiente (menos de 9 h)',
+          ini:r.fim,fim:r.ini,det:tarde?'Período de descanso iniciado muito tarde '+hm(r.dentro)+'/'+hm(r.dur)+' (9:00)':'Descanso de '+hm(r.dur)+' (9:00)',
+          lb:frac?'Reg. (CE) 561/2006, art. 4.º g) e 8.º/2':lb,
+          info:frac?'Com uma pausa de pelo menos 3 h no turno, o repouso pode ser dividido em 3 h + 9 h, mas as 9 h têm de caber dentro das 24 h a contar do início do turno.':'Dentro das 24 h a contar do início do turno tem de caber um repouso de pelo menos 9 h (reduzido) ou 11 h (normal).'});break}
+      case 'red':add({k:'red',g,tit:'Mais de 3 repousos diários reduzidos entre repousos semanais',ini:r.fim,fim:r.ini,det:r.red+'.º repouso reduzido (3)',lb,info:'Entre dois repousos semanais só podem existir 3 repousos diários reduzidos.'});break;
+      case 'comp':add({k:'comp',g,tit:'Compensação de repouso semanal reduzido em falta',ini:r.fim,fim:r.ini,det:r.comp||('Semanal de '+hm(r.dur)),lb,info:'A diferença de um repouso semanal reduzido tem de ser compensada de uma só vez até ao fim da terceira semana seguinte.'});break;
+      case '2sem':{const p=x.x;add({k:'2sem',g,tit:'Repousos semanais insuficientes em duas semanas consecutivas',ini:p.ini,fim:p.fim,dias:1,
+        det:(p.n?p.n+' repouso'+(p.n>1?'s':'')+' semana'+(p.n>1?'is':'l'):'Nenhum repouso semanal')+(p.n&&!p.reg?', nenhum regular':'')+' (2, pelo menos 1 regular)',lb,
+        info:'Em cada duas semanas seguidas (segunda a domingo) tem de haver pelo menos dois repousos semanais: dois regulares (≥ 45 h) ou um regular e um reduzido (≥ 24 h).'});break}
+      case '144':add({k:'144',g,tit:'Repouso semanal iniciado tarde (mais de 6 períodos de 24 h)',ini:x.a.ini,fim:x.b.fim,det:'Intervalo '+hm(x.gap)+' (144:00)',lb,info:'O repouso semanal tem de começar o mais tardar 6 períodos de 24 h depois do fim do anterior.'});break;
+      case 'dl':add({k:'dl',g,tit:'Descarga do cartão fora do prazo',ini:DL/60,fim:null,det:'Última descarga há '+x.dias+' dias (28)',lb,info:'Os dados do cartão têm de ser descarregados pelo menos a cada 28 dias.'});break;
+    }}
   return L_.sort((a,b)=>b.ini-a.ini);
 }
-const INF_TIPOS={manual:'Entrada manual',pais:'Símbolo do país',noite:'Trabalho noturno',rep:'Repouso diário',cond:'Condução diária',ext:'Extensões a 10 h',cont:'Condução contínua',sem:'Condução semanal',bis:'Bissemanal',trab:'Trabalho semanal',m4:'Média 4 meses',red:'Reduzidos',comp:'Compensação','2sem':'Repouso semanal',144:'Semanal tarde',dl:'Descarga'};
+const INF_TIPOS={manual:'Entrada manual',sobrep:'Disco sobre o cartão',pais:'Símbolo do país',noite:'Trabalho noturno',rep:'Repouso diário',cond:'Condução diária',ext:'Extensões a 10 h',cont:'Condução contínua',sem:'Condução semanal',bis:'Bissemanal',trab:'Trabalho semanal',m4:'Média 4 meses',red:'Reduzidos',comp:'Compensação','2sem':'Repouso semanal',144:'Semanal tarde',dl:'Descarga'};
 let INF={per:'56',tipo:''};
 const infQuando=m=>dPT(dISO(new Date(L(m)*60000)))+' '+clk(L(m));
 const infDia=m=>dPT(dISO(new Date(L(m)*60000)));
@@ -2804,8 +3006,8 @@ function rjPeriodo(R){return R.mes?'Mês de '+dPT(R.mes+'-01').slice(3):dPT(R.in
 function rjIdLinha(R){const I=rjIdent();return [I.nome&&'Condutor: '+I.nome,I.cartao&&'Cartão: '+I.cartao,I.empresa,I.matricula&&'Matrícula: '+I.matricula,'Período: '+rjPeriodo(R)].filter(Boolean)}
 const RJ_SUB='Soma toda a jornada (Início ao Fim) e os seus componentes: Condução + Outros Trabalhos + Disponibilidade + Espera Doc. + Pausa. Semana = segunda a domingo.';
 const RJ_NOTA='Nota: a coluna Acumulado soma a jornada total desde a primeira semana do relatório. Fonte de dados: registos do cartão de condutor e dias inseridos à mão (Condução, Outros Trabalhos, Disponibilidade, Espera Doc., Pausa e Jornada).';
-const DL_SUB='Limites do art. 21.º do DL 84/2026: máx. 60h de trabalho por semana e média de 48h num período de 4 meses (≈17 semanas). Tempo de trabalho = Condução + Outros Trabalhos (a disponibilidade não conta). Semana = segunda 00:00 a domingo 24:00 (UTC). BISSEMANAL: a contagem reinicia sempre que existe um descanso igual ou superior ao limiar definido na app (por defeito 45h) — esse descanso fecha o período anterior e o novo começa no turno seguinte. As colunas bissemanais mostram o acumulado do período em curso até ao fim dessa semana. Limite de condução na bissemanal: 90h (Reg. 561/2006, art. 6.º/3).';
-const DL_NOTA='Nota: os limites de 60h e média de 48h (4 meses) vêm do artigo 21.º do DL 84/2026. Colunas bissemanais: condução acumulada no período bissemanal em curso — limite de 90h (Reg. 561/2006); a partir de 112h30 aplica-se o agravamento de 20% das coimas (art. 39.º, n.º 2 do DL 84/2026). Fonte de dados: folha DADOS.';
+const DL_SUB='Limites do art. 21.º do DL 84/2026: máx. 60h de trabalho por semana e média de 48h num período de 4 meses (≈17 semanas). Tempo de trabalho = Condução + Outros Trabalhos (a disponibilidade não conta). Semana = segunda 00:00 a domingo 24:00 (UTC). LIMITE DAS 90H: condução em cada duas semanas fixas seguidas (semana anterior + esta, segunda a domingo) — Reg. 561/2006, art. 6.º/3; a margem e o estado das 90h usam esta conta. A coluna «Condução entre descansos ≥ 45h» é só informativa: reinicia sempre que existe um descanso igual ou superior ao limiar definido na app (por defeito 45h).';
+const DL_NOTA='Nota: os limites de 60h e média de 48h (4 meses) vêm do artigo 21.º do DL 84/2026. Limite de 90h: condução em duas semanas fixas seguidas (Reg. 561/2006, art. 6.º/3); a partir de 112h30 aplica-se o agravamento de 20% das coimas (art. 39.º, n.º 2 do DL 84/2026). Fonte de dados: folha DADOS.';
 const DS_SUB='Descanso calculado pela LÓGICA DAS 24 HORAS (Reg. 561/2006, art. 8.º/2): o período de 24h começa no início do turno e o descanso diário tem de estar COMPLETO dentro dessas 24 horas — jornada até 13h: DIÁRIO REGULAR · de 13h a 15h: DIÁRIO REDUZIDO (máx. 3 entre dois descansos semanais, art. 8.º/4) · acima de 15h: INFRAÇÃO. A coluna "Dentro das 24h" é a que decide. Fracionado (art. 4.º, al. g): 3h seguidas de pausa no turno + 9h a seguir valem como regular. Semanais: ≥24h REDUZIDO · ≥45h REGULAR; as horas em falta até 45h compensam-se até ao fim da 3.ª semana seguinte (art. 8.º/6).';
 const EX_SUB='Dias marcados como Extra nos Registos e dias trabalhados a sábado, domingo ou feriado. Valores e estado de pagamento lançados na aba Extras da app.';
 /* nota da folha DESCANSOS (mesma lógica da coluna Nota do Excel) */
@@ -2846,14 +3048,14 @@ function rjFolhas(R){
   const bisAt=uw?BIPER[uw.biIdx]:null;
   F.dl84={titulo:'CONTROLO DL 84/2026 — TEMPO DE TRABALHO SEMANAL',sub:DL_SUB,nota:DL_NOTA,
     kpis:uw?[['Última semana '+dPT(uw.k).slice(0,5)+'–'+dPT(uw.kEnd).slice(0,5)+' (Cond+OT)',uw.trab,'h'],['Margem até 60h (última semana)',Math.max(0,60*60-uw.trab),'h'],
-      ['Bissemanal atual (2 semanas, Cond+OT+Disp)',uw.tot2,'h'],['Margem até 90h (condução na bissemanal)',Math.max(0,90*60-uw.bisC),'h'],
+      ['Bissemanal atual (2 semanas, Cond+OT+Disp)',uw.tot2,'h'],['Margem até 90h (condução, semana anterior + esta)',Math.max(0,90*60-uw.cond2),'h'],
       ['Semanas em alerta (55h–60h)',W.filter(w=>w.trab>55*60&&w.trab<=60*60).length,'n'],['Média 4 meses (última semana)',uw.m4,'h'],
       ['Semanas acima de 60h',W.filter(w=>w.trab>60*60).length,'n'],['Pior semana (h trabalho)',Math.max(...W.map(w=>w.trab)),'h'],
-      ['Condução na bissemanal atual (limite 90h)',bisAt?bisAt.cond:uw.bisC,'h']]:[],
+      ['Condução entre descansos ≥ 45h (informativo)',bisAt?bisAt.cond:uw.bisC,'h']]:[],
     seccao:'TABELA SEMANAL — MÉDIA E LIMITES (DL 84/2026, art. 21.º)',
-    cab:['Semana (início)','Semana (fim)','Dias','Trabalho (h)','Jornada total (h)','Média 4 meses (h)','Margem p/ 60h','Estado semana','Estado média 4 meses','Limite 60h','Ref. 48h','Condução (h)','Bissemanal (2 semanas, Cond+OT+Disp)','Condução acum. na bissemanal','Margem p/ 90h (condução)','Estado bissemanal (condução)','N.º da bissemanal'],
+    cab:['Semana (início)','Semana (fim)','Dias','Trabalho (h)','Jornada total (h)','Média 4 meses (h)','Margem p/ 60h','Estado semana','Estado média 4 meses','Limite 60h','Ref. 48h','Condução (h)','Bissemanal (2 semanas, Cond+OT+Disp)','Condução entre descansos ≥ 45h (informativo)','Margem p/ 90h (condução, 2 semanas fixas)','Estado 90h (condução, 2 semanas fixas)','N.º da bissemanal'],
     tipos:['d','d','n','hb','h','h','h','e','e','h','h','h','h','h','h','e','n'],
-    linhas:W.map(w=>({v:[w.k,w.kEnd,w.dias,w.trab,w.jorn,w.m4,Math.max(0,60*60-w.trab),estSem(w.trab),w.m4>48*60?'MÉDIA > 48h':'OK',60*60,48*60,w.cond,w.tot2,w.bisC,Math.max(0,90*60-w.bisC),estBis(w.bisC),(w.biIdx??0)+1]}))};
+    linhas:W.map(w=>({v:[w.k,w.kEnd,w.dias,w.trab,w.jorn,w.m4,Math.max(0,60*60-w.trab),estSem(w.trab),w.m4>48*60?'MÉDIA > 48h':'OK',60*60,48*60,w.cond,w.tot2,w.bisC,Math.max(0,90*60-w.cond2),estBis(w.cond2),(w.biIdx??0)+1]}))};
   // DESCANSOS
   const D=R.desc, ult=D.length?D[D.length-1].r:null;
   F.desc={titulo:'DESCANSOS — INTERVALO ENTRE O FIM E O INÍCIO DO TURNO SEGUINTE',sub:DS_SUB,
@@ -2918,9 +3120,11 @@ function relJornada(){
 }
 
 /* ---- Excel com formatação (xlsx-js-style: mesma API do SheetJS, com cores e bordas) ---- */
+/* A biblioteca vem com a app (vendor/xlsx.bundle.js, xlsx-js-style 1.2.0) e fica na cache do service worker:
+   funciona sem rede. */
 async function carregaXLSX(){
   if(window.XLSX&&XLSX.__estilos)return;
-  await new Promise((ok,ko)=>{const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js';s.onload=ok;s.onerror=ko;document.head.appendChild(s)});
+  await new Promise((ok,ko)=>{const s=document.createElement('script');s.src='vendor/xlsx.bundle.js';s.onload=ok;s.onerror=ko;document.head.appendChild(s)});
   XLSX.__estilos=true;
 }
 const XC={AZ:'1F4E79',CL:'DDEBF7',BD:'B7C9E0',ROXO:'CCCCFF'};
@@ -2992,7 +3196,7 @@ function folhaDados(F){
 }
 function folhaJornada(R){const F=rjFolhas(R);return xFolhaPadrao(F.jornada,R,[2,14,14,7,13,14,13,14,11,15,14,13,13])}
 async function exportaRelJornada(){
-  let r;try{r=await relJornadaBlob(RJ_MES)}catch(e){alert('Sem ligação para carregar a biblioteca Excel. Usa Imprimir / PDF, que funciona offline.');return}
+  let r;try{r=await relJornadaBlob(RJ_MES)}catch(e){alert('Não foi possível carregar a biblioteca Excel. Fecha e volta a abrir a app, ou usa Imprimir / PDF.');return}
   if(r)download(r.nome,r.blob);
 }
 async function relJornadaBlob(mes){
@@ -3415,7 +3619,7 @@ function bind(){
           Math.round(m.fixos*100)/100,Math.round(m.extraMan*100)/100,Math.round(m.valor*100)/100])];
       XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(sm),'SALARIO MES');
       download('Tacografo_export.xlsx',new Blob([XLSX.write(wb,{bookType:'xlsx',type:'array'})],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
-    }catch(e){alert('Sem ligação para carregar a biblioteca Excel. Usa o CSV, que funciona offline.')}
+    }catch(e){alert('Não foi possível criar o ficheiro Excel. Fecha e volta a abrir a app, ou usa o CSV.')}
   };
 }
 
