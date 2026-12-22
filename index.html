@@ -3089,9 +3089,13 @@ function infNovas(){ // regras que só esta lista acrescenta
     det:'Não indicaste a atividade enquanto o cartão esteve fora ('+hm(u.t1-u.t0)+') quando voltaste a inserir o cartão.',
     lb:'Reg. (UE) 165/2014, art. 34.º/3',info:'Ao voltar a inserir o cartão, o tacógrafo pergunta o que fizeste enquanto esteve fora (normalmente repouso). Sem essa resposta o período fica «desconhecido» no cartão.'});
   // símbolo do país no início e no fim de cada período de trabalho diário
-  if(PLACES.length){const p0=PLACES[0].t/60;
+  if(PLACES.length){
+    // o EF de locais é circular: cada descarga só guarda os países de um certo período. Só se verifica um turno
+    // que cabe inteiro no período coberto por uma das descargas (senão faltariam países que o cartão já apagou)
+    const cob=RAW.map(f=>(f.places||[]).map(p=>p.t/60)).filter(a=>a.length).map(a=>[Math.min(...a),Math.max(...a)]);
+    const coberto=(x,y)=>cob.some(([c0,c1])=>x>=c0&&y<=c1);
     const tem=(a,b,par)=>PLACES.some(p=>p.tipo%2===par&&p.t/60>=a&&p.t/60<=b);
-    ROWS.forEach((r,i)=>{if(r.man||r.est||r.st<p0)return;
+    ROWS.forEach((r,i)=>{if(r.man||r.est||!coberto(r.st,r.en))return;
       const ant=i?ROWS[i-1].en:r.st-1440,seg=ROWS[i+1]?ROWS[i+1].st:null;
       const inf={k:'pais',g:'LEVE',tit:'Símbolo do país não inserido no aparelho de controlo',lb:'Reg. (UE) 165/2014, art. 34.º/7',
         info:'Tens de introduzir o símbolo do país onde começa e onde acaba cada período de trabalho diário.'};
