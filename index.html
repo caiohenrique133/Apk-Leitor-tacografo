@@ -476,7 +476,7 @@ th{background:var(--panel)}
   <button class="conta-btn" id="contaBtn" aria-haspopup="dialog"><span class="conta-av" id="contaAv">?</span><span class="conta-nm" id="contaNm">Conta</span><span aria-hidden="true">▾</span></button>
   <div class="roadline"></div>
   <nav id="tabs" aria-label="Páginas"></nav>
-  <div class="side-foot"><div class="estado" id="estado">v5.4 · dados neste aparelho</div><div class="estado rede-off" id="redeEstado" hidden>sem rede · tudo funciona offline</div></div>
+  <div class="side-foot"><div class="estado" id="estado">v5.5 · dados neste aparelho</div><div class="estado rede-off" id="redeEstado" hidden>sem rede · tudo funciona offline</div></div>
 </aside>
 <div class="col">
 <header class="top">
@@ -500,7 +500,7 @@ th{background:var(--panel)}
 <main id="main"></main>
 <footer>
   <span>Ferramenta pessoal de apoio · não substitui os registos oficiais do tacógrafo.</span>
-  <span class="versao"> · Versão <span id="appVersao">5.4</span><span id="appCompilacao"></span></span>
+  <span class="versao"> · Versão <span id="appVersao">5.5</span><span id="appCompilacao"></span></span>
   <span class="noprint"> · <a href="#" id="lgLink" onclick="abreLegal();return false">Privacidade, termos e licenças</a></span>
 </footer>
 </div>
@@ -1749,7 +1749,7 @@ function reduzidosSeguidos(){
     const pa=paisEm(a.fim),pb=paisEm(b.fim);
     const fora=pa!=null&&pb!=null&&pa!==sede&&pb!==sede;
     let motivo='';
-    if(!fora)motivo=pa==null||pb==null?'sem símbolo do país no início de um dos descansos':'pelo menos um foi gozado no país de estabelecimento';
+    if(!fora)motivo=pa==null||pb==null?'só permitido no transporte internacional, com os dois descansos fora de Portugal; o cartão não tem o país destes descansos, por isso não é possível confirmar a exceção':'só permitido no transporte internacional, com os dois descansos fora do país de estabelecimento; pelo menos um foi gozado nesse país';
     else{
       const wA=segDe(a.fim),wB=segDe(b.fim);
       for(let w0=wB-3*SEMMIN;w0<=wA;w0+=SEMMIN){const w1=w0+4*SEMMIN;
