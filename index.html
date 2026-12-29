@@ -476,7 +476,7 @@ th{background:var(--panel)}
   <button class="conta-btn" id="contaBtn" aria-haspopup="dialog"><span class="conta-av" id="contaAv">?</span><span class="conta-nm" id="contaNm">Conta</span><span aria-hidden="true">▾</span></button>
   <div class="roadline"></div>
   <nav id="tabs" aria-label="Páginas"></nav>
-  <div class="side-foot"><div class="estado" id="estado">v5.5 · dados neste aparelho</div><div class="estado rede-off" id="redeEstado" hidden>sem rede · tudo funciona offline</div></div>
+  <div class="side-foot"><div class="estado" id="estado">v5.6 beta · dados neste aparelho</div><div class="estado rede-off" id="redeEstado" hidden>sem rede · tudo funciona offline</div></div>
 </aside>
 <div class="col">
 <header class="top">
@@ -500,7 +500,7 @@ th{background:var(--panel)}
 <main id="main"></main>
 <footer>
   <span>Ferramenta pessoal de apoio · não substitui os registos oficiais do tacógrafo.</span>
-  <span class="versao"> · Versão <span id="appVersao">5.5</span><span id="appCompilacao"></span></span>
+  <span class="versao"> · Versão <span id="appVersao">5.6 beta</span><span id="appCompilacao"></span></span>
   <span class="noprint"> · <a href="#" id="lgLink" onclick="abreLegal();return false">Privacidade, termos e licenças</a></span>
 </footer>
 </div>
@@ -549,6 +549,7 @@ let S={espera:{},obs:{},extra:{},km:{},xmeta:{},dest:null,tz:'utc',ctrlHist:[],m
        carim:0};
 try{Object.assign(S,JSON.parse(localStorage.getItem(LS)||'{}'))}catch(e){}
 if(!S.man)S.man={};
+if(!S.trip)S.trip={};             // início do turno (min UTC) → true: condução em dupla declarada pelo condutor
 if(!S.bisLim)S.bisLim=45*60;
 if(!S.perfil)S.perfil={nome:'',ap:'',cartao:'',empresa:'',matricula:'',base:'',contacto:''};
 if(!S.nuvem)S.nuvem={url:'',key:'',token:'',refresh:'',uid:'',email:'',ultima:0,auto:true,fich:true};
@@ -1196,7 +1197,7 @@ function nvSair(){
 /* ---- junção de dois estados: o mais recente ganha nos conflitos ---- */
 function nvJunta(loc,rem,remNovo){
   const out=JSON.parse(JSON.stringify(loc));
-  const dicts=['espera','obs','extra','km','xmeta','man'];
+  const dicts=['espera','obs','extra','km','xmeta','man','trip'];
   for(const d of dicts){
     out[d]=out[d]||{};const r=(rem&&rem[d])||{};
     for(const k of Object.keys(r)) if(!(k in out[d])||remNovo) out[d][k]=r[k];
@@ -1238,7 +1239,7 @@ function restauraBackup(b){
 }
 function estadoLocal(){
   return {espera:S.espera,obs:S.obs,extra:S.extra,km:S.km,xmeta:S.xmeta,dest:S.dest,
-          tz:S.tz,ctrlHist:S.ctrlHist,man:S.man,bisLim:S.bisLim,perfil:S.perfil,contrato:S.contrato,aus:S.aus||[],feriasDir:S.feriasDir,carim:S.carim||0};
+          tz:S.tz,ctrlHist:S.ctrlHist,man:S.man,trip:S.trip||{},bisLim:S.bisLim,perfil:S.perfil,contrato:S.contrato,aus:S.aus||[],feriasDir:S.feriasDir,carim:S.carim||0};
 }
 async function nvSincroniza(){
   if(NV.ocupado)return;
@@ -1528,7 +1529,7 @@ function rebuild(){
       cond:tot[3],ot:tot[2],disp:tot[1],pausa:tot[0]-esp,esp,
       trabalho:tot[3]+tot[2]+tot[1], jornada:en-st, km:0,
       obs:S.obs[iso]||'', extra:!!S.extra[iso], segs:sh.segs,
-      man:sh.segs.some(g=>g.man), est:sh.segs.some(g=>g.est), ferInt:sh.ferInt||0, crew:turnoTripulacao(sh.segs,st)};
+      man:sh.segs.some(g=>g.man), est:sh.segs.some(g=>g.est), ferInt:sh.ferInt||0, crew:turnoTripulacao(sh.segs,st), crewDecl:!!(S.trip||{})[st]};
   });
   // km do cartão: a distância de cada dia de calendário é repartida pelos turnos conforme a condução feita nesse dia
   // (turnos que passam a meia-noite e dias com 2 turnos deixam de perder ou duplicar km)
@@ -1558,9 +1559,11 @@ function rebuild(){
     const fi=B.ferInt||0;                      // interrupções de ferry/comboio dentro do descanso (não contam como descanso)
     const dur=B.st-A.en-fi;                    // descanso real entre turnos
     const amp=A.en-A.st;                       // amplitude da jornada
-    const jan=A.st+(A.crew?1800:1440);         // fim do período de 24h (30h em tripulação)
+    const trip=A.crew||A.crewDecl;             // confirmada pelo cartão ou declarada pelo condutor
+    const jan=A.st+(trip?1800:1440);         // fim do período de 24h (30h em tripulação)
     const dentro=Math.max(0,Math.min(B.st,jan)-A.en-fi); // descanso gozado dentro das 24h
-    RESTS.push({iso:A.iso,fim:A.en,ini:B.st,dur,amp,jan,dentro,pausaMax:maiorPausa(A),est:!!A.est,trip:!!A.crew,fer:fi>0});
+    RESTS.push({iso:A.iso,fim:A.en,ini:B.st,dur,amp,jan,dentro,pausaMax:maiorPausa(A),est:!!A.est,trip,tripDecl:!A.crew&&!!A.crewDecl,st:A.st,
+      cabe30:Math.min(B.st,A.st+1800)-A.en-fi>=9*60,fer:fi>0});
   }
   let red=0,lastWkEnd=null;
   for(const r of RESTS){
@@ -1688,6 +1691,12 @@ function turnoTripulacao(segs,st){
   const act=segs.filter(g=>g.a!==0&&g.ins&&!g.man);
   if(!act.some(g=>g.crew))return false;
   return act.every(g=>g.crew||g.t1<=st+60);
+}
+/* o que o cartão mostra sobre o 2.º condutor, sem a 1.ª hora do turno (para avisar quando a dupla é só declarada) */
+function tripNoCartao(st){
+  const r=ROWS.find(x=>x.st===st);if(!r)return '';
+  let tot=0,com=0;for(const g of r.segs){if(g.a===0||!g.ins||g.man)continue;const d=g.t1-Math.max(g.t0,st+60);if(d<=0)continue;tot+=d;if(g.crew)com+=d}
+  return com?'O cartão só mostra o 2.º cartão inserido em '+hm(com)+' de '+hm(tot)+' de atividade depois da 1.ª hora.':'O cartão não mostra um 2.º cartão inserido neste turno.';
 }
 /* ============ ALERTAS ============ */
 function maiorPausa(r){ // maior pausa contínua dentro do turno (conta para o descanso fracionado 3h+9h)
@@ -1837,10 +1846,10 @@ function buildAlerts(){
   }
   for(const r of RESTS){
     if(r.status==='INSUFICIENTE'){
-      if(r.amp>15*60)add('MUITO_GRAVE',r.iso,'dia','Jornada de '+hm(r.amp)+' — nas 24h a contar do início só sobraram '+hm(r.dentro)+' de descanso (mínimo 9h)','Reg. 561/2006, art. 8.º/2');
+      if(r.amp>15*60)add('MUITO_GRAVE',r.iso,'dia','Jornada de '+hm(r.amp)+' — nas '+(r.trip?'30h':'24h')+' a contar do início só sobraram '+hm(r.dentro)+' de descanso (mínimo 9h)',r.trip?'Reg. 561/2006, art. 8.º/5':'Reg. 561/2006, art. 8.º/2');
       else add(r.dur<7*60?'MAXIMA':'MUITO_GRAVE',r.iso,'dia','Descanso após o turno: '+hm(r.dur)+' (< 9h)','Reg. 561/2006, art. 8.º/2');
     }
-    else if(r.weekly&&r.excede24)add('MUITO_GRAVE',r.iso,'dia','Jornada de '+hm(r.amp)+' antes do descanso semanal — dentro das 24h só couberam '+hm(r.dentro)+' de descanso','Reg. 561/2006, art. 8.º/2');
+    else if(r.weekly&&r.excede24)add('MUITO_GRAVE',r.iso,'dia','Jornada de '+hm(r.amp)+' antes do descanso semanal — dentro das '+(r.trip?'30h':'24h')+' só couberam '+hm(r.dentro)+' de descanso','Reg. 561/2006, art. 8.º/2');
     else if(r.status==='DIÁRIO REDUZIDO')add('LEVE',r.iso,'dia',(r.amp>13*60?'Jornada de '+hm(r.amp)+': as 11h já não cabiam nas 24h — ':'')+'descanso reduzido de '+hm(r.dentro)+' dentro das 24h'+(r.fracDuvida?' (houve '+hm(r.pausaMax)+' de pausa no turno, mas o dia foi inserido por totais — passa-o a blocos para contar como fracionado)':''),'Reg. 561/2006, art. 8.º/2 e 8.º/4');
     if(r.max3==='EXCEDIDO')add('MUITO_GRAVE',r.iso,'dia',r.red+'.º descanso reduzido desde o último semanal (máx. 3)','Reg. 561/2006, art. 8.º/4');
     if(r.status==='SEMANAL REDUZIDO'&&!r.compOk)add(r.compPend?'LEVE':'GRAVE',r.iso,'dia','Semanal reduzido — '+r.comp+(r.compPend?' (prazo a decorrer)':''),'Reg. 561/2006, art. 8.º/6');
@@ -2811,7 +2820,7 @@ function descansos(){
     <td class="t">${clk(L(r.jan))}<div class="note">${dPT(dISO(new Date(L(r.jan)*60000)))}</div></td>
     <td class="t"><b>${hm(r.dentro)}</b>${r.frac?'<div class="note">+ '+hm(r.pausaMax)+' de pausa no turno</div>':''}</td>
     <td class="t">${hm(r.dur)}</td>
-    <td><span class="tag ${cls}">${r.status}</span>${r.frac?' <span class="tag info">FRACIONADO</span>':''}${r.fracDuvida?' <span class="tag warn">PAUSA POR CONFIRMAR</span>':''}${r.trip?' <span class="tag info">TRIPULAÇÃO · 9h EM 30h</span>':''}${r.fer?' <span class="tag info">FERRY/COMBOIO</span>':''}${r.fechaBis?' <span class="tag info">FECHA BISSEMANAL</span>':''}</td>
+    <td><span class="tag ${cls}">${r.status}</span>${r.frac?' <span class="tag info">FRACIONADO</span>':''}${r.fracDuvida?' <span class="tag warn">PAUSA POR CONFIRMAR</span>':''}${r.trip?' <span class="tag info">TRIPULAÇÃO · 9h EM 30h</span>':''}${r.tripDecl?' <span class="tag warn">DECLARADA POR TI</span>':''}${r.fer?' <span class="tag info">FERRY/COMBOIO</span>':''}${r.fechaBis?' <span class="tag info">FECHA BISSEMANAL</span>':''}</td>
     <td class="t">${r.red}</td><td><span class="tag ${r.max3==='OK'?'ok':'bad'}">${r.max3}</span></td>
     <td class="t">${r.falta?hm(r.falta):'—'}</td><td>${r.comp?`<span class="tag ${r.compOk?'ok':'warn'}">${r.comp}</span>`:'—'}</td></tr>`}).join('');
   return `<div class="kgrid">
@@ -3165,8 +3174,9 @@ function infracoes(){
       add({k:'rep',g:r.amp>15*60||r.weekly?'MUITO_GRAVE':(r.dur<7*60?'MAXIMA':'MUITO_GRAVE'),
         tit:frac?'Período de repouso diário descontínuo insuficiente (menos de 3+9 h)':'Período de repouso diário insuficiente (menos de 9 h)',
         ini:r.fim,fim:r.ini,det:tarde?'Período de descanso iniciado muito tarde '+hm(r.dentro)+'/'+hm(r.dur)+' (9:00)':'Descanso de '+hm(r.dur)+' (9:00)',
-        lb:frac?'Reg. (CE) 561/2006, art. 4.º g) e 8.º/2':'Reg. (CE) 561/2006, art. 8.º/2',
-        info:frac?'Com uma pausa de pelo menos 3 h no turno, o repouso pode ser dividido em 3 h + 9 h, mas as 9 h têm de caber dentro das 24 h a contar do início do turno.':'Dentro das 24 h a contar do início do turno tem de caber um repouso de pelo menos 9 h (reduzido) ou 11 h (normal).'});}
+        dupla:!r.trip&&r.cabe30?r.st:null,
+        lb:r.trip?'Reg. (CE) 561/2006, art. 8.º/5':frac?'Reg. (CE) 561/2006, art. 4.º g) e 8.º/2':'Reg. (CE) 561/2006, art. 8.º/2',
+        info:r.trip?'Em tripulação múltipla tem de haver um repouso de pelo menos 9 h dentro das 30 h a contar do início do turno.':frac?'Com uma pausa de pelo menos 3 h no turno, o repouso pode ser dividido em 3 h + 9 h, mas as 9 h têm de caber dentro das 24 h a contar do início do turno.':'Dentro das 24 h a contar do início do turno tem de caber um repouso de pelo menos 9 h (reduzido) ou 11 h (normal).'});}
     if(r.max3==='EXCEDIDO')add({k:'red',g:'MUITO_GRAVE',tit:'Mais de 3 repousos diários reduzidos entre repousos semanais',ini:r.fim,fim:r.ini,det:r.red+'.º repouso reduzido (3)',lb:'Reg. (CE) 561/2006, art. 8.º/4',info:'Entre dois repousos semanais só podem existir 3 repousos diários reduzidos.'});
     if(r.status==='SEMANAL REDUZIDO'&&!r.compOk&&!r.compPend)add({k:'comp',g:'GRAVE',tit:'Compensação de repouso semanal reduzido em falta',ini:r.fim,fim:r.ini,det:r.comp||('Semanal de '+hm(r.dur)),lb:'Reg. (CE) 561/2006, art. 8.º/6',info:'A diferença de um repouso semanal reduzido tem de ser compensada de uma só vez até ao fim da terceira semana seguinte.'});
   }
@@ -3204,13 +3214,32 @@ function infSecao(ini){
       <div class="inf-k">Período</div><div class="inf-v">${per(x)}</div>
       <div class="inf-k">Detalhes</div><div class="inf-v inf-d">${esc(x.det)}</div>
       <details><summary>ⓘ ${esc(x.lb)}</summary><p>${esc(x.info||'')}</p></details>
+      ${x.dupla!=null?`<button class="btn noprint" style="margin-top:10px" data-dupla="${x.dupla}">Conduzi em dupla neste turno</button>`:''}
     </article>`).join('')}</div>`
-    :`<div class="empty">Sem infrações ${INF.per==='56'?'na janela de 56 dias':INF.per==='365'?'nos últimos 12 meses':'no histórico'}. 🟢</div>`}`;
+    :`<div class="empty">Sem infrações ${INF.per==='56'?'na janela de 56 dias':INF.per==='365'?'nos últimos 12 meses':'no histórico'}. 🟢</div>`}
+  ${duplasHTML(lim)}`;
+}
+/* turnos que o condutor declarou como tripulação múltipla: ficam à vista, porque a fiscalização lê o cartão */
+function duplasHTML(lim){
+  const l=RESTS.filter(r=>r.tripDecl&&r.ini>=lim).reverse();if(!l.length)return '';
+  return `<h2>Condução em dupla declarada por ti</h2>
+  <p class="note">Contas feitas com a regra da tripulação múltipla: 9 h de repouso dentro de 30 h (Reg. (CE) 561/2006, art. 8.º/5). É a tua declaração, não uma prova: a fiscalização lê o que está no cartão. Leva o nome do outro condutor e os registos do veículo.</p>
+  <div class="inf-l">${l.map(r=>`<article class="inf LEVE">
+      <h3>Turno de ${infQuando(r.st)} – ${infQuando(r.fim)}</h3>
+      <div class="inf-k">Repouso dentro das 30 h</div><div class="inf-v">${hm(r.dentro)} (9:00)</div>
+      <div class="inf-k">No cartão</div><div class="inf-v inf-d">${esc(tripNoCartao(r.st))}</div>
+      <button class="btn noprint" style="margin-top:10px" data-dupla-x="${r.st}">Anular</button>
+    </article>`).join('')}</div>`;
 }
 function infBind(){
   const p=$('#infPer');if(!p)return;
   p.onchange=e=>{INF.per=e.target.value;INF.tipo='';render()};
   document.querySelectorAll('[data-inf]').forEach(b=>b.onclick=()=>{INF.tipo=b.dataset.inf;render()});
+  document.querySelectorAll('[data-dupla]').forEach(b=>b.onclick=()=>{
+    if(!confirm('Confirmas que havia outro condutor contigo, com o cartão dele inserido no tacógrafo?\n\nSó a primeira hora do turno pode ser feita sozinho. O repouso passa a contar em 30 h, em vez de 24 h.'))return;
+    S.trip[b.dataset.dupla]=true;save();rebuild()});
+  // false em vez de apagar: assim a anulação também vence na sincronização
+  document.querySelectorAll('[data-dupla-x]').forEach(b=>b.onclick=()=>{S.trip[b.dataset.duplaX]=false;save();rebuild()});
 }
 function fisc(){
   const hoje=dISO(new Date());
@@ -3233,7 +3262,7 @@ function fisc(){
     ['Sem condução diária > 10h na janela',!rowsW.some(r=>r.cond>10*60),'561/2006, art. 6.º/1'],
     ['Máx. 2 extensões a 10h por semana',!weeksW.some(w=>w.ext10>2),'561/2006, art. 6.º/1'],
     ['Pausas de 45 min a cada 4h30 de condução',!condContinua().some(c=>c.t>=iniMin),'561/2006, art. 7.º'],
-    ['Descanso diário completo dentro das 24h',!restsW.some(r=>r.excede24),'561/2006, art. 8.º/2'],
+    [restsW.some(r=>r.trip)?'Descanso diário completo dentro das 24h (30h em tripulação'+(restsW.some(r=>r.tripDecl)?', em parte declarada por ti':'')+')':'Descanso diário completo dentro das 24h',!restsW.some(r=>r.excede24),restsW.some(r=>r.trip)?'561/2006, art. 8.º/2 e 8.º/5':'561/2006, art. 8.º/2'],
     ['Máx. 3 descansos diários reduzidos entre semanais',!restsW.some(r=>r.max3==='EXCEDIDO'),'561/2006, art. 8.º/4'],
     ['Descansos semanais e compensações em dia',!restsW.some(r=>r.status==='SEMANAL REDUZIDO'&&!r.compOk&&!r.compPend)&&!paresSemanais().some(x=>x.fim>iniMin),'561/2006, art. 8.º/6'],
     ['Condução ≤ 90h em cada duas semanas seguidas (seg–dom)',!weeksW.some(w=>w.cond2>90*60),'561/2006, art. 6.º/3'],
@@ -3308,7 +3337,7 @@ const DS_SUB='Descanso calculado pela LÓGICA DAS 24 HORAS (Reg. 561/2006, art. 
 const EX_SUB='Dias marcados como Extra nos Registos e dias trabalhados a sábado, domingo ou feriado. Valores e estado de pagamento lançados na aba Extras da app.';
 /* nota da folha DESCANSOS (mesma lógica da coluna Nota do Excel) */
 function notaDesc(r){
-  if(r.status==='INSUFICIENTE')return r.amp>15*60?'JORNADA '+hm(r.amp)+' — nem 9h cabem nas 24h':'DESCANSO '+hm(r.dur)+' — abaixo das 9h';
+  if(r.status==='INSUFICIENTE')return r.amp>15*60?'JORNADA '+hm(r.amp)+' — nem 9h cabem nas '+(r.trip?'30h':'24h'):'DESCANSO '+hm(r.dur)+' — abaixo das 9h';
   if(r.weekly&&r.dentro<9*60)return 'JORNADA '+hm(r.amp)+' — o semanal começou fora das 24h';
   if(r.frac)return 'FRACIONADO — pausa de '+hm(r.pausaMax)+' no turno + '+hm(r.dentro)+' a seguir';
   if(r.fracDuvida)return 'PAUSA DE '+hm(r.pausaMax)+' — se foi seguida, vale como fracionado (regular)';
@@ -3360,7 +3389,7 @@ function rjFolhas(R){
     seccao:'TABELA DIÁRIA — DESCANSO ENTRE TURNOS',
     cab:['Data','Fim do turno','Início seguinte','Jornada (amplitude)','Fim das 24h','Descanso dentro das 24h','Descanso total (h)','Status','Nota','Red. desde desc. semanal','Regra máx. 3','Horas em falta (45h)','Compensação (art. 8.º/6)','Fecha bissemanal','N.º da bissemanal','Condução acum. bissemanal','Trabalho acum. bissemanal'],
     tipos:['d','dt','dt','hA','dt','hD','h','e','s','n','e','h','e','n','n','h','h'],
-    linhas:D.map(({r,row})=>({v:[r.iso,r.fim,r.ini,r.amp,r.jan,r.dentro,r.dur,r.status+(r.frac?' (FRACIONADO)':'')+(r.trip?' (TRIPULAÇÃO)':'')+(r.fer?' (FERRY/COMBOIO)':''),notaDesc(r),r.weekly?0:r.red,r.max3==='OK'?'OK':'EXCEDIDO (máx. 3)',
+    linhas:D.map(({r,row})=>({v:[r.iso,r.fim,r.ini,r.amp,r.jan,r.dentro,r.dur,r.status+(r.frac?' (FRACIONADO)':'')+(r.trip?(r.tripDecl?' (TRIPULAÇÃO DECLARADA)':' (TRIPULAÇÃO)'):'')+(r.fer?' (FERRY/COMBOIO)':''),notaDesc(r),r.weekly?0:r.red,r.max3==='OK'?'OK':'EXCEDIDO (máx. 3)',
       r.weekly?(r.falta||0):null,r.comp||(r.weekly?'—':''),r.fechaBis?1:0,row?(row.bi??0)+1:'',row?row.biC:null,row?row.biT:null]}))};
   // EXTRAS (folha nova, no mesmo estilo)
   const X=R.ext, tot=X.reduce((s,x)=>s+(parseFloat(String(x.valor).replace(',','.'))||0),0), por=X.filter(x=>x.pago!=='Sim').reduce((s,x)=>s+(parseFloat(String(x.valor).replace(',','.'))||0),0);
@@ -3905,7 +3934,7 @@ function bind(){
         ...BIPER.map(p=>[p.i+1,dPT(p.iniIso),dPT(p.fimIso),p.dias,p.span,hm(p.cond),hm(p.margem),hm(p.trab),hm(p.jorn),p.fecho?hm(p.fecho.dur):'EM CURSO',p.fecho?dPT(p.fecho.iso):'',p.cond>90*60?'> 90h':p.cond>=0.8*90*60?'≥ 80%':'OK'])];
       XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(bis),'BISSEMANAIS');
       const dsc=[['Data','Fim do turno','Início seguinte','Jornada (amplitude)','Fim das 24h','Descanso dentro das 24h','Descanso total','Status','Red.','Regra máx. 3','Falta (45h)','Compensação'],
-        ...RESTS.map(r=>[dPT(r.iso),clk(L(r.fim)),clk(L(r.ini)),hm(r.amp),clk(L(r.jan)),hm(r.dentro),hm(r.dur),r.status+(r.frac?' (FRACIONADO)':'')+(r.trip?' (TRIPULAÇÃO)':'')+(r.fer?' (FERRY/COMBOIO)':''),r.red,r.max3,r.falta?hm(r.falta):'',r.comp||''])];
+        ...RESTS.map(r=>[dPT(r.iso),clk(L(r.fim)),clk(L(r.ini)),hm(r.amp),clk(L(r.jan)),hm(r.dentro),hm(r.dur),r.status+(r.frac?' (FRACIONADO)':'')+(r.trip?(r.tripDecl?' (TRIPULAÇÃO DECLARADA)':' (TRIPULAÇÃO)'):'')+(r.fer?' (FERRY/COMBOIO)':''),r.red,r.max3,r.falta?hm(r.falta):'',r.comp||''])];
       XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(dsc),'DESCANSOS');
       const sd=[['Data','Dia','Tipo','Trabalho','Normais','Extra 1.ª','Extra segs.','Descanso','Feriado','Noturnas','Fixos (€)','Extras (€)','Valor (€)'],
         ...salarioDias().map(d=>[dPT(d.iso),d.dia,d.tipo,hm(d.base),hm(d.normais),hm(d.e1),hm(d.eN),hm(d.desc),hm(d.fer),hm(d.not),

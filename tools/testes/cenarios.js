@@ -7,7 +7,7 @@
   const locaisDe=(dias,paisDe)=>{const L=[];for(const d of dias){const ms=d.m.filter(x=>x[1]!==0);if(!ms.length)continue;
     const ini=d.m.find(x=>x[1]!==0)[0],fim=[...d.m].reverse().find(x=>x[1]===0&&x[0]>ini)?.[0]||'23:59';
     L.push({t:d.d+'T'+ini+':00Z',tipo:0,pais:paisDe(d.d,'ini')},{t:d.d+'T'+fim+':00Z',tipo:1,pais:paisDe(d.d,'fim')})}return L};
-  const carrega=o=>{S.man={};S.aus=[];RAW=[parseDDD(mkDDD(o))];rebuild();return resumo()};
+  const carrega=o=>{S.man={};S.aus=[];S.trip={};RAW=[parseDDD(mkDDD(o))];rebuild();return resumo()};
   const tem=(R,k)=>R.inf.filter(x=>x.k===k);
   const C=[];
   const caso=(nome,fn)=>C.push({nome,fn});
@@ -346,6 +346,33 @@
       [marcas,'horas do disco marcadas (man), as do cartão não',doDisco],
       [tem(R,'sobrep').length===1&&tem(R,'sobrep')[0].g==='LEVE'&&tem(R,'sobrep')[0].det===txt,'aviso LEVE nas infrações',tem(R,'sobrep')],
       [aba.includes(txt),'aviso na aba Discos',''],[al.includes(txt),'aviso nos alertas','']];
+  });
+
+  caso('dupla declarada pelo condutor: 9h em 30h (art. 8.º/5), anulável, e nunca com menos de 9h',()=>{
+    const conf=window.confirm;window.confirm=()=>true;INF.per='tudo';
+    // turnos de 15:01 e 15:46 com repousos de 10:44 e 10:14: nas 24h só cabem 8:59 e 8:14; nas 30h cabem inteiros
+    const m0=[['00:00',0],['05:51',3],['10:00',0],['10:45',3],['14:00',0],['14:45',2],['20:52',0]];
+    const m1=[['00:00',0],['07:36',3],['11:00',0],['11:45',3],['15:00',0],['15:45',2],['23:22',0]];
+    const m2=[['00:00',0],['09:36',2],['12:00',0]];
+    const dias=mkDias('2026-11-02',6,i=>i===1?{m:m0}:i===2?{m:m1}:i===3?{m:m2}:null);
+    const R=carrega({dias}),antes=tem(R,'rep');
+    TAB='fisc';render();
+    const clica=()=>{const b=document.querySelector('[data-dupla]');if(b)b.click();return !!b};
+    const c1=clica(),c2=clica(),R2=resumo(),h=document.getElementById('sec').innerHTML;
+    const junto=nvJunta({trip:{},perfil:{}},{trip:{...S.trip}},false).trip;
+    document.querySelector('[data-dupla-x]')?.click();const R3=resumo();
+    // repouso real de 8h: a dupla não resolve e o botão nem aparece
+    const d8=mkDias('2026-11-02',4,i=>i===1?{m:[['00:00',0],['06:00',3],['10:00',0],['11:00',2],['22:00',0]]}:i===2?{m:[['00:00',0],['06:00',2],['09:00',0]]}:null);
+    const R4=carrega({dias:d8});TAB='fisc';render();const bt=document.querySelector('[data-dupla]');
+    S.trip={[ROWS[0].st]:true};rebuild();const R5=resumo();
+    S.trip={};window.confirm=conf;INF.per='56';rebuild();
+    return [[antes.length===2&&antes.some(x=>x.det.includes('8:59/10:44'))&&antes.some(x=>x.det.includes('8:14/10:14')),'antes: 2 infrações (8:59/10:44 e 8:14/10:14)',antes],
+      [c1&&c2&&!tem(R2,'rep').length,'declarados os 2 turnos: sem infração de repouso',tem(R2,'rep')],
+      [R2.rests[0].red===0&&R2.rests[0].dentro==='10:44','repouso inteiro dentro das 30h, não conta como reduzido',R2.rests[0]],
+      [h.includes('declarada por ti')&&h.includes('não mostra um 2.º cartão'),'fica à vista que é declarada e que o cartão não a confirma',''],
+      [Object.keys(junto).length===2,'a declaração segue no backup e na nuvem',junto],
+      [tem(R3,'rep').length===1,'anular devolve a infração',tem(R3,'rep')],
+      [tem(R4,'rep').length===1&&!bt,'8h de repouso: infração, sem botão',tem(R4,'rep')],[tem(R5,'rep').length===1,'8h de repouso: infração mesmo em dupla',tem(R5,'rep')]];
   });
 
   g.correrCenarios=async function(filtro){
