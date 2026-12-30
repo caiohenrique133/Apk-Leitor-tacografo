@@ -4125,15 +4125,25 @@ const IDB={
   if(nvLig()&&S.nuvem.auto&&navigator.onLine){try{await nvSincroniza()}catch(e){}}
 })();
 const _oldChange=$('#fileIn').onchange;
-$('#fileIn').onchange=async e=>{
+async function carregaFicheiros(lista){
   let n=0;
-  for(const f of e.target.files){
+  for(const f of lista){
     try{const ab=await f.arrayBuffer();RAW.push(parseDDD(ab));await IDB.set(f.name+'_'+f.size,ab);n++}
-    catch(x){alert('Não consegui ler '+f.name+'.')}
+    catch(x){alert('Não consegui ler '+f.name+' — confirma que é uma descarga de cartão .esm/.ddd.')}
   }
   if(n)rebuild();
-  e.target.value='';
-};
+  return n;
+}
+$('#fileIn').onchange=async e=>{await carregaFicheiros([...e.target.files]);e.target.value=''};
+/* PC: abrir .ddd com duplo clique (app instalada pelo Chrome/Edge regista-se para .ddd/.esm/.tgd) */
+if('launchQueue' in window)launchQueue.setConsumer(async p=>{
+  if(!p.files||!p.files.length)return;
+  const fs=[];for(const h of p.files){try{fs.push(await h.getFile())}catch(e){}}
+  if(fs.length)carregaFicheiros(fs);
+});
+/* PC: arrastar ficheiros para a janela */
+addEventListener('dragover',e=>{if(e.dataTransfer&&[...e.dataTransfer.types].includes('Files'))e.preventDefault()});
+addEventListener('drop',e=>{const fs=e.dataTransfer?[...e.dataTransfer.files]:[];if(!fs.length)return;e.preventDefault();carregaFicheiros(fs)});
 </script>
 </body>
 </html>
