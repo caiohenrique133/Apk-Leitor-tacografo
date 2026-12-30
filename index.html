@@ -75,6 +75,7 @@ h2::after{content:"";flex:1;height:1px;background:var(--line)}
 .pf-it[aria-current="true"]{border-color:var(--amber);box-shadow:0 0 0 1px var(--amber) inset}
 .pf-it small{display:block;color:var(--dim);font-size:12px;font-weight:400}
 .kpi small .diasX{display:inline-block;margin-top:4px;font-family:var(--mono,monospace);font-size:11.5px;line-height:1.45}
+.kpi small .diasX .mat{color:var(--muted,#6b7280);font-size:11px;display:inline-block;margin-bottom:3px}
 .kpi small .diasX summary{cursor:pointer;color:var(--amber-d,#8a5a00);font-weight:600;list-style:none}
 .kpi small .diasX summary::-webkit-details-marker{display:none}
 .boas{position:fixed;inset:0;z-index:10060;background:var(--asfalto);color:#e8e6e1;display:flex;align-items:center;justify-content:center;padding:20px;overflow-y:auto}
@@ -479,7 +480,7 @@ th{background:var(--panel)}
   <button class="conta-btn" id="contaBtn" aria-haspopup="dialog"><span class="conta-av" id="contaAv">?</span><span class="conta-nm" id="contaNm">Conta</span><span aria-hidden="true">▾</span></button>
   <div class="roadline"></div>
   <nav id="tabs" aria-label="Páginas"></nav>
-  <div class="side-foot"><div class="estado" id="estado">v5.7 · dados neste aparelho</div><div class="estado rede-off" id="redeEstado" hidden>sem rede · tudo funciona offline</div></div>
+  <div class="side-foot"><div class="estado" id="estado">v5.8 · dados neste aparelho</div><div class="estado rede-off" id="redeEstado" hidden>sem rede · tudo funciona offline</div></div>
 </aside>
 <div class="col">
 <header class="top">
@@ -503,7 +504,7 @@ th{background:var(--panel)}
 <main id="main"></main>
 <footer>
   <span>Ferramenta pessoal de apoio · não substitui os registos oficiais do tacógrafo.</span>
-  <span class="versao"> · Versão <span id="appVersao">5.7</span><span id="appCompilacao"></span></span>
+  <span class="versao"> · Versão <span id="appVersao">5.8</span><span id="appCompilacao"></span></span>
   <span class="noprint"> · <a href="#" id="lgLink" onclick="abreLegal();return false">Privacidade, termos e licenças</a></span>
 </footer>
 </div>
@@ -1522,6 +1523,9 @@ function rebuild(){
     }
   }
   if(cur)SHIFTS.push(cur);
+  // matrículas dos veículos usados no turno (registos de utilização de veículos do cartão: first/last em segundos UTC)
+  const matsTurno=(st,en)=>{const m=new Map();for(const x of VEHS){const r=(x.reg||'').trim().toUpperCase();if(!r||x.first>en*60||(x.last||x.first)<st*60)continue;
+    const k=r.replace(/[^A-Z0-9]/g,''),o=m.get(k);if(!o||(/[\s-]/.test(r)&&!/[\s-]/.test(o)))m.set(k,r)}return [...m.values()]};
   // linhas diárias (DADOS)
   ROWS=SHIFTS.map(sh=>{
     const st=sh.segs[0].t0, en=sh.segs[sh.segs.length-1].t1;
@@ -1532,7 +1536,7 @@ function rebuild(){
       cond:tot[3],ot:tot[2],disp:tot[1],pausa:tot[0]-esp,esp,
       trabalho:tot[3]+tot[2]+tot[1], jornada:en-st, km:0,
       obs:S.obs[iso]||'', extra:!!S.extra[iso], segs:sh.segs,
-      man:sh.segs.some(g=>g.man), est:sh.segs.some(g=>g.est), ferInt:sh.ferInt||0, crew:turnoTripulacao(sh.segs,st), crewDecl:!!(S.trip||{})[st]};
+      mats:matsTurno(st,en), man:sh.segs.some(g=>g.man), est:sh.segs.some(g=>g.est), ferInt:sh.ferInt||0, crew:turnoTripulacao(sh.segs,st), crewDecl:!!(S.trip||{})[st]};
   });
   // km do cartão: a distância de cada dia de calendário é repartida pelos turnos conforme a condução feita nesse dia
   // (turnos que passam a meia-noite e dias com 2 turnos deixam de perder ou duplicar km)
@@ -2052,7 +2056,7 @@ function painel(){
   const R13=ROWS.filter(r=>r.jornada>13*60),R15=ROWS.filter(r=>r.jornada>15*60);
   const gt9=R9.length,gt10=R10.length,j13=R13.length,j15=R15.length;
   // dias em que o limite foi excedido: os mais recentes primeiro; todos na dica (title)
-  const diasX=(rs,f)=>{if(!rs.length)return '';const l=[...rs].sort((a,b)=>b.st-a.st).map(r=>dPT(r.iso).replace(/\/\d{2}(\d{2})$/,'/$1')+' ('+hm(f(r))+')');
+  const diasX=(rs,f)=>{if(!rs.length)return '';const l=[...rs].sort((a,b)=>b.st-a.st).map(r=>dPT(r.iso).replace(/\/\d{2}(\d{2})$/,'/$1')+' ('+hm(f(r))+')'+((r.mats||[]).length?'<br><span class="mat">'+r.mats.map(esc).join(' · ')+'</span>':''));
     return `<br><span class="diasX">${l.slice(0,6).join('<br>')}${l.length>6?`<details><summary>+ ${l.length-6} dias</summary>${l.slice(6).join('<br>')}</details>`:''}</span>`};
   const sab=ROWS.filter(r=>r.dia==='SÁB').length, dom=ROWS.filter(r=>r.dia==='DOM').length;
   const fdsH=ROWS.filter(r=>r.dia==='SÁB'||r.dia==='DOM').reduce((s,r)=>s+r.jornada,0);
