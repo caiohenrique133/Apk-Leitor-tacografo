@@ -481,7 +481,7 @@ th{background:var(--panel)}
   <button class="conta-btn" id="contaBtn" aria-haspopup="dialog"><span class="conta-av" id="contaAv">?</span><span class="conta-nm" id="contaNm">Conta</span><span aria-hidden="true">▾</span></button>
   <div class="roadline"></div>
   <nav id="tabs" aria-label="Páginas"></nav>
-  <div class="side-foot"><div class="estado" id="estado">v5.9 · dados neste aparelho</div><div class="estado rede-off" id="redeEstado" hidden>sem rede · tudo funciona offline</div></div>
+  <div class="side-foot"><div class="estado" id="estado">v6.0 beta · dados neste aparelho</div><div class="estado rede-off" id="redeEstado" hidden>sem rede · tudo funciona offline</div></div>
 </aside>
 <div class="col">
 <header class="top">
@@ -505,7 +505,7 @@ th{background:var(--panel)}
 <main id="main"></main>
 <footer>
   <span>Ferramenta pessoal de apoio · não substitui os registos oficiais do tacógrafo.</span>
-  <span class="versao"> · Versão <span id="appVersao">5.9</span><span id="appCompilacao"></span></span>
+  <span class="versao"> · Versão <span id="appVersao">6.0 beta</span><span id="appCompilacao"></span></span>
   <span class="noprint"> · <a href="#" id="lgLink" onclick="abreLegal();return false">Privacidade, termos e licenças</a></span>
 </footer>
 </div>
@@ -1397,7 +1397,7 @@ function salarioMeses(){
 function eur(v){return (Math.round(v*100)/100).toFixed(2).replace('.',',')+' €'}
 
 /* ============ MOTOR: linha temporal global → turnos ============ */
-let MANSOB=[],DIAS_TRAB=new Set(),SEGS=[],SHIFTS=[],ROWS=[],RESTS=[],WEEKS=[],MONTHS={},BIPER=[],IDENT=null,DL=null,VEHS=[],CTRLS=[],EVTS=[],REINT=[],PLACES=[],UNK=[],ULTREG=0,
+let WEEKS_ALL=[],MANSOB=[],DIAS_TRAB=new Set(),SEGS=[],SHIFTS=[],ROWS=[],RESTS=[],WEEKS=[],MONTHS={},BIPER=[],IDENT=null,DL=null,VEHS=[],CTRLS=[],EVTS=[],REINT=[],PLACES=[],UNK=[],ULTREG=0,
     CONDESP=[],OUTS=[],FERRY=[],FRONT=[],CARGAS=[],GNSSP=[],GEN=1;
 function rebuild(){
   const evMap=new Map(), distMap={};
@@ -1688,6 +1688,7 @@ function rebuild(){
     w.ext10=w.rows.filter(r=>r.cond>9*60).length; // extensões: dias com condução > 9h (máx. 2/semana)
     w.acum=(ix?WEEKS[ix-1].acum:0)+w.jorn;
   });
+  WEEKS_ALL=WEEKS;
   // meses
   MONTHS={};
   for(const r of ROWS){
@@ -2051,6 +2052,22 @@ function proximoHTML(){
     ${P.min===9*60?`<div class="note">Se descansar só 9h, gasta o reduzido n.º ${P.usados+1} de 3.</div>`:'<div class="note">Os 3 descansos reduzidos já foram usados: até ao próximo descanso semanal, o mínimo é 11h.</div>'}
   </div>`;
 }
+/* contagem decrescente do bloco bissemanal em curso (blocos fixos de 2 semanas a partir de 28/12/2026, UTC) */
+function blocoAgora(){
+  const anc=Date.parse((S.bisAncora||'2026-12-28')+'T00:00:00Z'),B=14*86400000,agora=Date.now();
+  const ini=anc+Math.floor((agora-anc)/B)*B,fim=ini+B,kB=dISO(new Date(ini));
+  const ws=(WEEKS_ALL||[]).filter(w=>w.kB===kB),u=ws[ws.length-1];
+  const tot=u?u.totB:0,cond=u?u.condB:0;
+  const falta=Math.max(0,Math.round((fim-agora)/60000)),d=Math.floor(falta/1440),h=Math.floor(falta%1440/60),m=falta%60;
+  return {kB,ini,fim,tot,cond,falta,txt:d+'d '+String(h).padStart(2,'0')+'h '+String(m).padStart(2,'0')+'m',
+    fimTxt:dPT(dISO(new Date(fim-86400000))),proxTxt:dPT(dISO(new Date(fim))),semDados:!u};
+}
+function blocoKpi(){const b=blocoAgora();
+  return kpi('Fim do bloco bissemanal',b.txt,b.falta<24*60?'warn':'',
+    'bloco '+dPT(b.kB).slice(0,5)+'–'+b.fimTxt.slice(0,5)+' · termina dom '+b.fimTxt+' às 24:00 · recomeça do zero a '+b.proxTxt.slice(0,5)
+    +'<br>Neste bloco: '+hm(b.tot)+' (Cond+OT+Disp) · condução '+hm(b.cond)+' · faltam '+hm(Math.max(0,90*60-b.cond))+' até 90h'
+    +(b.semDados?'<br><span class="note">ainda sem dados do cartão neste bloco</span>':''));
+}
 function painel(){
   const T=ROWS.reduce((s,r)=>({j:s.j+r.jornada,c:s.c+r.cond,km:s.km+r.km}),{j:0,c:0,km:0});
   const R9=ROWS.filter(r=>r.cond>9*60&&r.cond<=10*60),R10=ROWS.filter(r=>r.cond>10*60);
@@ -2067,6 +2084,7 @@ function painel(){
     ${kpi('Dias trabalhados',ROWS.length)}${kpi('Horas totais',hm(T.j))}
     ${kpi('Média horas/dia',hm(T.j/ROWS.length))}${kpi('KM totais',T.km)}
     ${kpi('Média KM/dia',Math.round(T.km/ROWS.length))}${kpi('% Condução',(T.c/T.j*100).toFixed(1)+'%')}</div>
+  <h2>Bissemanal</h2><div class="kgrid">${blocoKpi()}</div>
   <h2>Alertas legais</h2><div class="kgrid">
     ${kpi('Condução > 9h',gt9,gt9?'warn':'ok','limite diário — extensões'+diasX(R9,r=>r.cond))}
     ${kpi('Condução > 10h',gt10,gt10?'bad':'ok','máx. extensão'+diasX(R10,r=>r.cond))}
@@ -2789,7 +2807,7 @@ function lei84(){
     <td><span class="tag ${w.estM4==='OK'?'ok':'bad'}">${w.estM4}</span></td>
     <td class="t">${hm(w.cond)}</td>
     <td class="t">#${(w.biIdx??0)+1}${w.biNovos?' <span class="tag info">REINÍCIO</span>':''}</td>
-    <td class="t">${hm(w.totB)}</td>
+    <td class="t">${hm(w.totB)}<div class="note">Cond ${hm(w.condB)} · OT ${hm(w.otB)} · Disp ${hm(w.dispB)}</div><div class="note">bloco ${dPT(w.kB).slice(0,5)}–${dPT(w.kBEnd).slice(0,5)} · ${w.kB===w.k?'1.ª':'2.ª'} sem.${w.kB===w.k?' · <span class="tag info">RECOMEÇA</span>':''}</div></td>
     <td class="t">${hm(w.bisC)}${w.bisC>90*60?' <span class="tag bad">>90h</span>':w.bisC>=0.8*90*60?' <span class="tag warn">80%</span>':''}</td></tr>`).join('');
   const prows=[...BIPER].reverse().map(p=>`<tr>
     <td>#${p.i+1}${p.aberto?' <span class="tag warn">EM CURSO</span>':''}</td>
@@ -2804,6 +2822,7 @@ function lei84(){
   <div class="kgrid">
     ${kpi('Semana atual '+dPT(cur.k).slice(0,5)+'–'+dPT(cur.kEnd).slice(0,5),hm(cur.trab),cur.trab>60*60?'bad':cur.trab>=48*60?'warn':'ok')}
     ${kpi('Margem até 60h',hm(cur.margem),cur.margem<5*60?'bad':cur.margem<12*60?'warn':'ok')}
+    ${blocoKpi()}
     ${kpi('Bissemanal atual',hm(cur.totB),'',dPT(cur.kB).slice(0,5)+'–'+dPT(cur.kBEnd).slice(0,5)+' · Cond '+hm(cur.condB)+' + OT '+hm(cur.otB)+' + Disp '+hm(cur.dispB))}
     ${kpi('Condução 2 semanas (lei)',hm(cur.cond2),cur.cond2>90*60?'bad':cur.cond2>=0.8*90*60?'warn':'ok','semana anterior + atual · limite 90h')}
     ${kpi('Condução na bissemanal',pa?hm(pa.cond):'—','','entre descansos ≥ '+hm(LIMB)+' · informativo (não é o limite legal)')}
