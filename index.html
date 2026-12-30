@@ -75,6 +75,7 @@ h2::after{content:"";flex:1;height:1px;background:var(--line)}
 .pf-it[aria-current="true"]{border-color:var(--amber);box-shadow:0 0 0 1px var(--amber) inset}
 .pf-it small{display:block;color:var(--dim);font-size:12px;font-weight:400}
 .kpi small .diasX{display:inline-block;margin-top:4px;font-family:var(--mono,monospace);font-size:11.5px;line-height:1.45}
+td.matr{white-space:nowrap;font-family:var(--mono,monospace);font-size:12.5px}
 .kpi small .diasX .mat{color:var(--muted,#6b7280);font-size:11px;display:inline-block;margin-bottom:3px}
 .kpi small .diasX summary{cursor:pointer;color:var(--amber-d,#8a5a00);font-weight:600;list-style:none}
 .kpi small .diasX summary::-webkit-details-marker{display:none}
@@ -480,7 +481,7 @@ th{background:var(--panel)}
   <button class="conta-btn" id="contaBtn" aria-haspopup="dialog"><span class="conta-av" id="contaAv">?</span><span class="conta-nm" id="contaNm">Conta</span><span aria-hidden="true">▾</span></button>
   <div class="roadline"></div>
   <nav id="tabs" aria-label="Páginas"></nav>
-  <div class="side-foot"><div class="estado" id="estado">v5.8 · dados neste aparelho</div><div class="estado rede-off" id="redeEstado" hidden>sem rede · tudo funciona offline</div></div>
+  <div class="side-foot"><div class="estado" id="estado">v5.9 beta · dados neste aparelho</div><div class="estado rede-off" id="redeEstado" hidden>sem rede · tudo funciona offline</div></div>
 </aside>
 <div class="col">
 <header class="top">
@@ -504,7 +505,7 @@ th{background:var(--panel)}
 <main id="main"></main>
 <footer>
   <span>Ferramenta pessoal de apoio · não substitui os registos oficiais do tacógrafo.</span>
-  <span class="versao"> · Versão <span id="appVersao">5.8</span><span id="appCompilacao"></span></span>
+  <span class="versao"> · Versão <span id="appVersao">5.9 beta</span><span id="appCompilacao"></span></span>
   <span class="noprint"> · <a href="#" id="lgLink" onclick="abreLegal();return false">Privacidade, termos e licenças</a></span>
 </footer>
 </div>
@@ -2083,6 +2084,7 @@ function registos(){
   const FR=fRows();
   const sm=k=>FR.reduce((a,r)=>a+(typeof k==='function'?k(r):(r[k]||0)),0);
   const rows=FR.map(r=>`<tr>
+    <td class="matr">${(r.mats||[]).length?r.mats.map(esc).join('<br>'):'<span class="note">—</span>'}</td>
     <td>${dPT(r.iso)}<div class="note">${r.dia}${r.extra?' · <span class="tag warn">EXTRA</span>':''}${r.man?' · <span class="tag info">DISCO</span>':''}</div></td>
     <td class="t">${clk(r.stl)}</td><td class="t">${clk(r.enl)}</td>
     <td class="t turno">${hm(r.en-r.st)}</td>
@@ -2096,8 +2098,8 @@ function registos(){
     <td><input type="checkbox" class="chk eExt" data-d="${r.iso}" ${r.extra?'checked':''} aria-label="Extra"></td></tr>`).join('');
   return `<div class="row" style="margin-top:0"><button class="btn" id="rEmail">✉ Enviar por e-mail</button></div>
   <div class="legend"><span><i style="background:var(--drive)"></i>Condução</span><span><i style="background:var(--work)"></i>Outros trabalhos</span><span><i style="background:var(--avail)"></i>Disponibilidade</span><span><i style="background:var(--s-pausa)"></i>Pausa</span></div>
-  <div class="tw"><table><tr><th>Data</th><th>Início</th><th>Fim</th><th>Turno</th><th>Total</th><th>Condução</th><th>Outros</th><th>Disp.</th><th>Espera Doc.</th><th>Pausa</th><th>KM</th><th>Dia 00–24h</th><th>Observações</th><th>Extra</th></tr>${rows}
-    ${FR.length?`<tr class="xtot"><td>Total · ${FR.length} dia${FR.length>1?'s':''}</td><td></td><td></td>
+  <div class="tw"><table><tr><th>Matrícula</th><th>Data</th><th>Início</th><th>Fim</th><th>Turno</th><th>Total</th><th>Condução</th><th>Outros</th><th>Disp.</th><th>Espera Doc.</th><th>Pausa</th><th>KM</th><th>Dia 00–24h</th><th>Observações</th><th>Extra</th></tr>${rows}
+    ${FR.length?`<tr class="xtot"><td colspan="2">Total · ${FR.length} dia${FR.length>1?'s':''}</td><td></td><td></td>
       <td class="t">${hm(sm(r=>r.en-r.st))}</td><td class="t">${hm(sm(r=>r.trabalho+r.esp))}</td>
       <td class="t">${hm(sm('cond'))}</td><td class="t">${hm(sm('ot'))}</td><td class="t">${hm(sm('disp'))}</td>
       <td class="t">${hm(sm('esp'))}</td><td class="t">${hm(sm('pausa'))}</td><td class="t">${sm('km')}</td><td colspan="3"></td></tr>`:''}</table></div>`;
