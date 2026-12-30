@@ -282,6 +282,16 @@
     for(const [ini,segs] of lista){const a=Date.parse(ini)/60000;if(t!=null&&a>t)seq.push([a-t,0]);seq.push(...segs);t=a+segs.reduce((x,[d])=>x+d,0)}
     return porDias(lista[0][0],seq)};
   const somaDias=(iso,n,h)=>new Date(Date.parse(iso+'T'+h+':00Z')+n*86400000).toISOString().slice(0,16)+':00Z';
+  caso('bissemanal atual recomeça do zero em cada bloco de 2 semanas (blocos a partir de 28/12/2026, decisão do dono)',()=>{
+    // 3 semanas de 5 dias com 8h30 de condução + 30 min de outros trabalhos por dia (DIA): 45h de trabalho por semana
+    const dias=mkDias('2026-12-28',21,(i)=>i%7<5?{m:DIA}:null);
+    carrega({dias});
+    const w=k=>WEEKS.find(x=>x.k===k),T=x=>x.cond+x.ot+x.disp,a=w('2026-12-28'),b=w('2027-01-04'),c=w('2027-01-11');
+    return [[a&&a.kB==='2026-12-28'&&a.kBEnd==='2027-01-10','1.º bloco: 28/12–10/01',a&&[a.kB,a.kBEnd]],
+      [b&&b.kB==='2026-12-28'&&b.totB===T(a)+T(b)&&T(b)>0,'2.ª semana soma as duas do bloco',b&&[hm(b.totB),hm(T(a)),hm(T(b))]],
+      [c&&c.kB==='2027-01-11'&&c.kBEnd==='2027-01-24'&&c.totB===T(c)&&c.condB===c.cond,'novo bloco a 11/01 começa do zero',c&&[c.kB,hm(c.totB),hm(T(c))]],
+      [c&&c.cond2===b.cond+c.cond,'limite das 90h continua a somar quaisquer 2 semanas seguidas',c&&hm(c.cond2)]];
+  });
   caso('margem até 90h usa as duas semanas fixas (art. 6.º/3), não o período entre descansos de 45h',()=>{
     const C9=[[270,3],[45,0],[270,3]],lista=[];
     for(let d=0;d<6;d++)lista.push([somaDias('2026-11-02',d,'06:00'),C9]);   // 54h na semana de 02/11
